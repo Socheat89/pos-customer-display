@@ -10,7 +10,17 @@
 
 import { Redis } from "@upstash/redis";
 
-const redis = Redis.fromEnv();
+let _redis = null;
+function getRedis() {
+  if (!_redis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    try {
+      _redis = Redis.fromEnv();
+    } catch (e) {
+      console.warn('[reset] Upstash init error:', e.message);
+    }
+  }
+  return _redis;
+}
 
 /** Build a namespaced Redis key per store (mirrors order.js). */
 function sessionKey(storeId) {
@@ -77,6 +87,11 @@ export default async function handler(req, res) {
   const storeId    = queryStore || bodyStore;
 
   try {
+    const redis = getRedis();
+    if (!redis) {
+      return res.status(200).json({ success: true, message: "Redis not configured. Nothing to reset." });
+    }
+
     if (!storeId || storeId === "all" || storeId === "pos_default") {
       // Clear all POS sessions so reset clears any stuck sessions across all stores
       try {

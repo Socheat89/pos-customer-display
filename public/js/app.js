@@ -12,7 +12,7 @@
   "use strict";
 
   // ── Constants ──────────────────────────────────────────────
-  const POLL_INTERVAL_MS = 250;
+  const POLL_INTERVAL_MS = 3000;
   const SUCCESS_RESET_MS = 4000;
 
   // Read ?store= from URL — each display screen has its own store ID.

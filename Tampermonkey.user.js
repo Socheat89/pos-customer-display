@@ -1,13 +1,17 @@
 // ==UserScript==
 // @name         Odoo POS Dynamic Store Extractor & Popup KHQR Sync
 // @namespace    http://tampermonkey.net/
-// @version      14.14
-// @description  Auto-detect POS Session/Store ID and Sync to Vercel with Popup KHQR on Payment
+// @version      14.16
+// @description  Auto-detect POS Session/Store ID and Sync to Production Server (skcosmetic.com) with Popup KHQR on Payment
 // @author       Doem Socheat
 // @match        *://skco-test-saas19-0917.odoo.com/*
 // @match        *://*.odoo.com/pos/*
+// @match        *://*.odoo.com/*
+// @match        *://*/*pos*
+// @match        *://*/*point-of-sale*
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @connect      skcosmetic.com
 // @connect      pos-customer-display.vercel.app
 // @connect      *
 // @run-at       document-idle
@@ -18,8 +22,13 @@
 
     // ── Configuration ──────────────────────────────────────────
     const win         = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const VERCEL_BASE = 'https://pos-customer-display.vercel.app';
-    const VERCEL_API  = `${VERCEL_BASE}/api/order`;
+    const SERVER_BASE = 'https://skcosmetic.com';
+    const SERVER_API  = `${SERVER_BASE}/api/order`;
+    const VERCEL_BASE = SERVER_BASE;
+    const VERCEL_API  = SERVER_API;
+
+    console.log('%c🚀 [Customer Display Sync v14.16] ACTIVE', 'background:#0284c7;color:#fff;font-weight:bold;font-size:12px;padding:4px 8px;border-radius:4px;');
+    console.log('🔗 Server:', SERVER_BASE, '| POS URL:', window.location.href);
 
     // ── Persistent Cache across screen switches ────────────────
     let lastKey         = '';
@@ -27,22 +36,56 @@
     let cachedItems     = [];
     let cachedTotal     = 0;
     let cachedRef       = '';
+    let heartbeatTick   = 0;
+
+    /**
+     * បង្ហាញ Badge សញ្ញាសម្គាល់ស្ថានភាពនៅលើអេក្រង់ POS
+     */
+    function updateStatusBadge(text, color = '#22c55e') {
+        let badge = document.getElementById('pos-sync-status-badge');
+        if (!badge && document.body) {
+            badge = document.createElement('div');
+            badge.id = 'pos-sync-status-badge';
+            badge.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:9999999;background:rgba(15,23,42,0.9);color:#fff;padding:6px 14px;border-radius:20px;font-size:12px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.3);display:flex;align-items:center;gap:7px;pointer-events:none;transition:all 0.3s;font-weight:500;';
+            document.body.appendChild(badge);
+        }
+        if (badge) {
+            badge.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;background:${color};display:inline-block;box-shadow:0 0 8px ${color};"></span><span>${text}</span>`;
+        }
+    }
+
+    /**
+     * ផ្ទៀងផ្ទាត់ថា Object គឺពិតជា Odoo POS Service
+     */
+    function isValidPos(p) {
+        if (!p) return false;
+        return typeof p.get_order === 'function' ||
+               typeof p.getOrder === 'function' ||
+               p.selectedOrder !== undefined ||
+               p.currentOrder !== undefined ||
+               p.config !== undefined ||
+               p.data !== undefined ||
+               p.models !== undefined;
+    }
 
     /**
      * ស្វែងរក Object pos របស់ Odoo POS (OWL Framework & Legacy)
      */
     function getOdooPos() {
         try {
-            // 1. Check direct global posmodel
-            if (win.posmodel && typeof win.posmodel.get_order === 'function') {
-                return win.posmodel;
-            }
-            // 2. Check Odoo OWL Debug Services
-            if (win.__WOWL_DEBUG__?.root?.env?.services?.pos) {
+            // 1. Direct globals
+            if (win.posmodel && isValidPos(win.posmodel)) return win.posmodel;
+            if (win.pos && isValidPos(win.pos)) return win.pos;
+
+            // 2. Odoo OWL Debug Services
+            if (win.__WOWL_DEBUG__?.root?.env?.services?.pos && isValidPos(win.__WOWL_DEBUG__.root.env.services.pos)) {
                 return win.__WOWL_DEBUG__.root.env.services.pos;
             }
-            if (win.odoo?.__WOWL_DEBUG__?.root?.env?.services?.pos) {
+            if (win.odoo?.__WOWL_DEBUG__?.root?.env?.services?.pos && isValidPos(win.odoo.__WOWL_DEBUG__.root.env.services.pos)) {
                 return win.odoo.__WOWL_DEBUG__.root.env.services.pos;
+            }
+            if (win.odoo?.__DEBUG__?.services?.pos && isValidPos(win.odoo.__DEBUG__.services.pos)) {
+                return win.odoo.__DEBUG__.services.pos;
             }
         } catch (_) {}
 
@@ -50,26 +93,29 @@
         const candidateSelectors = [
             '.pos', '.point-of-sale', '.pos-content',
             '.payment-screen', '.product-screen', '#pos-app',
-            '.pos-topheader', '.order-widget'
+            '.pos-topheader', '.order-widget', '.pos-receipt-container',
+            'body'
         ];
 
         for (const sel of candidateSelectors) {
             const el = document.querySelector(sel);
             if (!el) continue;
 
-            if (win.owl?.Component?.getComponent) {
-                try {
+            try {
+                if (win.owl?.Component?.getComponent) {
                     const comp = win.owl.Component.getComponent(el);
                     const p = comp?.pos || comp?.env?.services?.pos || comp?.env?.pos;
-                    if (p && typeof p.get_order === 'function') return p;
-                } catch (_) {}
-            }
+                    if (isValidPos(p)) return p;
+                }
+            } catch (_) {}
 
-            if (el.__owl__?.component) {
-                const comp = el.__owl__.component;
-                const p = comp.pos || comp.env?.services?.pos || comp.env?.pos;
-                if (p && typeof p.get_order === 'function') return p;
-            }
+            try {
+                if (el.__owl__?.component) {
+                    const comp = el.__owl__.component;
+                    const p = comp?.pos || comp?.env?.services?.pos || comp?.env?.pos;
+                    if (isValidPos(p)) return p;
+                }
+            } catch (_) {}
         }
         return null;
     }
@@ -83,12 +129,15 @@
             return 'pos_' + pos.config.id;
         }
 
-        const urlMatch = window.location.pathname.match(/\/pos\/(?:ui|web)\/(\d+)\//i);
+        const urlMatch = window.location.pathname.match(/\/pos\/(?:ui|web)?\/?(\d+)/i) ||
+                         window.location.href.match(/pos[-_]?session[-_]?(\d+)/i) ||
+                         window.location.href.match(/point-of-sale-(\d+)/i) ||
+                         window.location.href.match(/[?&#]config_id=(\d+)/i);
         if (urlMatch) {
             return 'pos_' + urlMatch[1];
         }
 
-        const headerElements = document.querySelectorAll('.pos-topheader *, button, header div, .pos-branding *');
+        const headerElements = document.querySelectorAll('.pos-topheader *, button, header div, .pos-branding *, .pos-rightheader *');
         for (let el of headerElements) {
             const txt = (el.innerText || '').trim();
             if (/^\d{1,6}$/.test(txt)) {
@@ -96,7 +145,7 @@
             }
         }
 
-        return 'pos_default';
+        return 'pos_18';
     }
 
     /**
@@ -214,9 +263,9 @@
         // ១. ស្រង់ពី Odoo POS Object
         if (pos) {
             try {
-                const order = pos.get_order?.() || pos.selectedOrder;
+                const order = pos.get_order?.() || pos.getOrder?.() || pos.selectedOrder || pos.currentOrder;
                 if (order) {
-                    const total = order.get_total_with_tax?.() ?? order.get_total?.();
+                    const total = order.get_total_with_tax?.() ?? order.get_total?.() ?? order.getTotalWithTax?.() ?? order.getTotal?.() ?? order.amount_total ?? order.total;
                     if (typeof total === 'number' && total > 0) return total;
                 }
             } catch (_) {}
@@ -230,15 +279,21 @@
             '.order-summary',
             '.pads .subentry .value',
             '.payment-screen .total',
-            '.paymentlines-container .total'
+            '.paymentlines-container .total',
+            '.pay-circle',
+            'button.pay',
+            '.btn-switchpane.pay-button',
+            '.pay-button',
+            '.summary-total'
         ];
         for (const sel of totalSelectors) {
             const els = document.querySelectorAll(sel);
             for (const el of els) {
-                const m = (el.innerText || '').match(/\$\s*([0-9]+\.[0-9]{2})/);
+                const txt = el.innerText || el.textContent || '';
+                const m = txt.match(/\$?\s*([\d,]+\.?\d+)/);
                 if (m) {
-                    const val = parseFloat(m[1]);
-                    if (val > 0) return val;
+                    const val = parseFloat(m[1].replace(/,/g, ''));
+                    if (!isNaN(val) && val > 0) return val;
                 }
             }
         }
@@ -888,14 +943,15 @@
             cachedTotal = 0;
             if (lastKey !== 'RESET_IDLE') {
                 lastKey = 'RESET_IDLE';
-                console.log('[POS Sync] No items or total 0 → calling RESET');
+                console.log('🔄 [POS Sync] No items or total 0 → calling RESET');
+                updateStatusBadge(`POS: ${STORE_ID} (Idle)`, '#94a3b8');
                 GM_xmlhttpRequest({ method: 'POST', url: RESET_API });
             }
             return;
         }
 
         // ──────────────────────────────────────────────────────────
-        // H. Sync ទៅ Vercel តែប្រសិនបើ Key ផ្លាស់ប្ដូរ
+        // H. Sync ទៅ Production Server តែប្រសិនបើ Key ផ្លាស់ប្ដូរ
         // ──────────────────────────────────────────────────────────
         const showQR   = isPayment;
         const orderRef = (currentRef && currentRef !== '/' && currentRef !== '-')
@@ -920,22 +976,27 @@
                 status:       'ACTIVE'
             };
 
-            console.log(`⚡ [POS→Vercel] store=${STORE_ID} showQR=${showQR} total=$${total} items=${items.length} curr=${currency} ref=${orderRef}`);
+            console.log(`⚡ [POS Sync] store=${STORE_ID} showQR=${showQR} total=$${total} items=${items.length} curr=${currency} ref=${orderRef}`);
+            updateStatusBadge(`Syncing $${total.toFixed(2)} (${items.length} items)...`, '#eab308');
+
             GM_xmlhttpRequest({
                 method: 'POST',
-                url: VERCEL_API,
+                url: SERVER_API,
                 headers: { 'Content-Type': 'application/json' },
                 data: JSON.stringify(payload),
                 onload: function(res) {
                     if (res.status >= 400) {
-                        console.error('❌ [POS→Vercel] HTTP ' + res.status + ':', res.responseText);
+                        console.error('❌ [POS Sync] HTTP ' + res.status + ':', res.responseText);
+                        updateStatusBadge(`Sync Error (HTTP ${res.status})`, '#ef4444');
                         lastKey = ''; // Reset so it retries automatically on next interval
                     } else {
-                        console.log('✅ [POS→Vercel] Synced successfully to Vercel (HTTP ' + res.status + ')');
+                        console.log('✅ [POS Sync] Synced successfully to Server (HTTP ' + res.status + ')');
+                        updateStatusBadge(`🟢 ${STORE_ID} | $${total.toFixed(2)} (${items.length} items)`, '#22c55e');
                     }
                 },
                 onerror: function(err) {
-                    console.error('❌ [POS→Vercel] Sync failed:', err);
+                    console.error('❌ [POS Sync] Sync failed:', err);
+                    updateStatusBadge('Sync Connection Failed', '#ef4444');
                     lastKey = ''; // Reset so it retries automatically on next interval
                 }
             });
@@ -962,11 +1023,12 @@
                 cachedTotal = 0;
                 cachedRef   = '';
                 lastKey     = 'RESET_IDLE';
+                updateStatusBadge(`Payment Complete (Idle)`, '#94a3b8');
 
                 // Call reset immediately so Customer Display stays in or returns to IDLE!
                 GM_xmlhttpRequest({
                     method: 'POST',
-                    url: `${VERCEL_BASE}/api/reset?store=${getStoreId()}`
+                    url: `${SERVER_BASE}/api/reset?store=${getStoreId()}`
                 });
             } catch (_) {}
         }

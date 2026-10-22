@@ -12,7 +12,17 @@
 
 import { Redis } from "@upstash/redis";
 
-const redis = Redis.fromEnv();
+let _redis = null;
+function getRedis() {
+  if (!_redis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    try {
+      _redis = Redis.fromEnv();
+    } catch (e) {
+      console.warn('[callback] Upstash init error:', e.message);
+    }
+  }
+  return _redis;
+}
 
 /** Normalise any status value from ABA PayWay or test call to a boolean. */
 function isPaymentSuccessful(status) {
@@ -43,6 +53,11 @@ export default async function handler(req, res) {
   }
 
   try {
+    const redis = getRedis();
+    if (!redis) {
+      return res.status(503).json({ error: "Upstash Redis not configured" });
+    }
+
     // Parse body safely
     let body = {};
     if (typeof req.body === "object" && req.body !== null) {
@@ -140,6 +155,25 @@ export default async function handler(req, res) {
         received_status: rawStatus,
         store_id: storeId,
       });
+    }
+
+    // Callback idempotency: prevent duplicate processing for the same tran_id
+    if (tranId) {
+      try {
+        const cbLockKey = `callback_lock_${tranId}`;
+        const existingCb = await redis.get(cbLockKey);
+        if (existingCb) {
+          console.log(`[callback] Duplicate callback blocked for tran_id=${tranId}`);
+          return res.status(200).json({
+            success: true,
+            status: "SUCCESS",
+            message: "Duplicate callback. Transaction already processed.",
+            store_id: storeId,
+            _duplicate: true,
+          });
+        }
+        await redis.set(cbLockKey, "1", { ex: 60 });
+      } catch (_) {}
     }
 
     // Update Redis session

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="km" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+
+  <!-- SEO / Meta -->
+  <title>SK Cosmetic — Customer Display | ABA PayWay KHQR</title>
+  <meta name="description" content="POS Customer-Facing Display for SK Cosmetic. Presents live order details and ABA KHQR payment code for seamless checkout." />
+  <meta name="robots" content="noindex, nofollow" />
+
+  <!-- Prevent browser caching on kiosk displays -->
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23E1251B'/><text x='12' y='17' text-anchor='middle' font-size='14' font-weight='900' fill='white' font-family='Arial'>S</text></svg>" />
+
+  <!-- Google Fonts (preconnect for performance) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+  <!-- Main Stylesheet -->
+  <link rel="stylesheet" href="/css/style.css?v=20261014_02" />
+
+  <!-- qrcode-generator: robust full-version QR code engine for long KHQR strings -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" crossorigin="anonymous"></script>
+  <script>
+    if (typeof qrcode === 'undefined') {
+      var s2 = document.createElement('script');
+      s2.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js';
+      document.head.appendChild(s2);
+    }
+  </script>
+
+  <!-- qrcode.js fallback -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+</head>
+
+<body>
+
+<!-- ══════════════════════════════════════════════════════════
+     APP SHELL
+     ══════════════════════════════════════════════════════════ -->
+<div id="app" role="main">
+
+  <!-- ╔══════════════════════════════════════════════════════╗
+       ║  SCREEN: IDLE — Welcome / Waiting for Order         ║
+       ╚══════════════════════════════════════════════════════╝ -->
+  <section id="screen-idle" aria-label="Welcome screen" aria-live="polite">
+
+    <div class="idle-brand-container">
+      <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="idle-brand-logo" />
+    </div>
+
+    <p class="idle-tagline">
+      ស្វាគមន៍! សូមមើលទំនិញ ហើយស្កែន KHQR ដើម្បីបង់ប្រាក់។
+    </p>
+
+    <div class="idle-scan-indicator" aria-live="polite" aria-label="Waiting for order">
+      <span class="idle-dot" aria-hidden="true"></span>
+      <span>Waiting for order&hellip;</span>
+    </div>
+
+    <!-- Store ID indicator -->
+    <div class="idle-store-indicator" id="idle-store-indicator" aria-label="Active store"></div>
+
+  </section>
+
+
+  <!-- ╔══════════════════════════════════════════════════════╗
+       ║  SCREEN: PENDING — Split Layout (Logo + Order/KHQR) ║
+       ╚══════════════════════════════════════════════════════╝ -->
+  <section id="screen-pending" class="hidden" aria-label="Order and payment screen" aria-live="polite">
+
+    <!-- ── LEFT PANEL: Brand Logo Hero (50%) ────────────── -->
+    <div class="panel-left">
+
+      <div class="brand-hero-wrapper">
+        <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="hero-brand-logo" />
+      </div>
+
+    </div><!-- /panel-left -->
+
+
+    <!-- ── RIGHT PANEL: Order Details + KHQR (50%) ───────── -->
+    <div class="panel-right">
+
+      <div class="right-content-wrapper">
+
+        <!-- Receipt Header -->
+        <header class="receipt-header">
+          <h2>Order Summary</h2>
+        </header>
+
+        <!-- Dynamic Items List (Injected by app.js matching Odoo layout) -->
+        <div
+          id="items-list"
+          class="items-list-container"
+          role="list"
+          aria-label="Order items"
+          aria-live="polite"
+        >
+          <!-- Dynamic content -->
+        </div>
+
+        <!-- Receipt Total Bar -->
+        <div class="receipt-total-row" aria-label="Total amount">
+          <span class="receipt-total-label">Total</span>
+          <span class="receipt-total-value" id="total-amount">$ 0.00</span>
+        </div><!-- /receipt-total-row -->
+
+      </div><!-- /right-content-wrapper -->
+
+    </div><!-- /panel-right -->
+
+    <!-- ── ABA KHQR Modal Popup (Official ABA PayWay template3_color) ── -->
+    <div id="khqr-modal-overlay" class="khqr-modal-overlay hidden-modal" role="dialog" aria-modal="true" aria-labelledby="khqr_merchant_name">
+      
+      <!-- Official template3_color Wrapper -->
+      <div class="t3-modal-wrapper">
+
+        <!-- Direct Official Base64 Image rendered by ABA PayWay API -->
+        <img id="t3-official-image" class="t3-official-image hidden" alt="ABA KHQR Payment" />
+
+        <!-- ABA' PAY Wordmark Centered Above Ticket -->
+        <div class="t3-brand-header">
+          <img src="/images/aba-pay-logo.svg" alt="ABA' PAY" class="t3-aba-pay-logo" />
+        </div>
+
+        <!-- Official template3_color Single Ticket Card -->
+        <div class="t3-card">
+          
+          <!-- Official Red Ribbon Banner with Chamfer Cut & Centered White KHQR Logo -->
+          <div class="t3-banner">
+            <img src="/images/khqr-logo-in-ribbon.svg" alt="KHQR" class="t3-khqr-logo" />
+          </div>
+
+          <!-- Merchant Name & Amount -->
+          <div class="t3-merchant-box">
+            <p class="t3-merchant-name" id="khqr_merchant_name">SO CHEAT Official</p>
+            <p class="t3-amount" id="khqr_amount">16.90 <span style="font-size: 0.65em; font-weight: 600; color: #4B5563; margin-left: 2px;">USD</span></p>
+          </div>
+
+          <!-- Dashed dividing line -->
+          <div class="t3-dashed-divider"></div>
+
+          <!-- QR Code Box with Official Red Bakong Emblem Badge -->
+          <div class="t3-qr-wrap">
+            <div id="qr-container" class="t3-qr-container" role="img" aria-label="ABA KHQR payment QR code">
+              <div class="qr-placeholder">
+                <p>Loading QR…</p>
+              </div>
+            </div>
+            <!-- Official Center Bakong Badge inside QR -->
+            <img src="/images/bakong-logo-qrcode.svg" alt="Bakong KHQR" class="t3-bakong-badge" id="qr-center-badge" />
+          </div>
+
+        </div><!-- /t3-card -->
+
+        <!-- Official footer caption per template3 specification -->
+        <p class="t3-caption">
+          Scan with ABA Mobile or any KHQR supported banking app
+        </p>
+
+      </div><!-- /t3-modal-wrapper -->
+
+    </div><!-- /khqr-modal-overlay -->
+
+  </section><!-- /screen-pending -->
+
+
+  <!-- ╔══════════════════════════════════════════════════════╗
+       ║  SCREEN: SUCCESS — Payment Confirmed Overlay        ║
+       ╚══════════════════════════════════════════════════════╝ -->
+  <section id="screen-success" class="hidden" aria-label="Payment successful" aria-live="assertive">
+
+    <div class="success-card" role="status">
+
+      <!-- Clean branding checkmark circle -->
+      <div class="success-icon-ring" aria-hidden="true">
+        <svg class="success-check-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"></polyline>
+        </svg>
+      </div>
+
+      <!-- Clean status text -->
+      <p class="success-payment-label" id="success-payment-label">
+        Payment Successful!
+      </p>
+
+      <!-- Main celebration heading -->
+      <h2 class="success-title">Thank You!</h2>
+
+      <!-- Subtitle -->
+      <p class="success-subtitle">
+        Your payment has been received.<br/>
+        Please collect your receipt.
+      </p>
+
+      <!-- Auto-reset countdown pill -->
+      <div class="success-countdown" aria-live="polite">
+        <span class="countdown-dot" aria-hidden="true"></span>
+        <span id="countdown-text">Returning in 4s…</span>
+      </div>
+
+    </div><!-- /success-card -->
+
+  </section><!-- /screen-success -->
+
+</div><!-- /#app -->
+
+<!-- Client logic — cache-busted on every deploy via ?v= timestamp -->
+<script src="/js/app.js?v=20261014_03"></script>
+
+</body>
+</html>

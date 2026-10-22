@@ -1,7 +1,17 @@
 import { Redis } from '@upstash/redis';
 import crypto from 'crypto';
 
-const redis = Redis.fromEnv();
+let _redis = null;
+function getRedis() {
+  if (!_redis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    try {
+      _redis = Redis.fromEnv();
+    } catch (e) {
+      console.warn('[status] Upstash init error:', e.message);
+    }
+  }
+  return _redis;
+}
 
 /** Format UTC req_time matching ABA PayWay standard (YYYYMMDDHHmmss) */
 function getUtcReqTime() {
@@ -81,6 +91,15 @@ export default async function handler(req, res) {
     const { store } = req.query;
     let storeId = store || 'pos_default';
 
+    const redis = getRedis();
+    if (!redis) {
+      return res.status(200).json({
+        status: 'IDLE',
+        store_id: storeId,
+        message: 'Redis not configured yet. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in environment variables.'
+      });
+    }
+
     let rawData = await redis.get(`pos_session_${storeId}`);
 
     // If pos_default has no active session, find if any other store session exists
@@ -123,7 +142,7 @@ export default async function handler(req, res) {
       try {
         const inCooldown = await redis.get(cooldownKey);
         if (!inCooldown) {
-          await redis.set(cooldownKey, "1", { ex: 2 });
+          await redis.set(cooldownKey, "1", { ex: 3 });
           const isPaid = await checkPaywayTransaction(tranIdToCheck);
           if (isPaid) {
             data.status = 'SUCCESS';

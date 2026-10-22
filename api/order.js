@@ -1,7 +1,17 @@
 import { Redis } from '@upstash/redis';
 import crypto from 'crypto';
 
-const redis = Redis.fromEnv();
+let _redis = null;
+function getRedis() {
+  if (!_redis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    try {
+      _redis = Redis.fromEnv();
+    } catch (e) {
+      console.warn('[order] Upstash init error:', e.message);
+    }
+  }
+  return _redis;
+}
 
 /**
  * Format current date-time as YYYYMMDDHHmmss
@@ -102,6 +112,22 @@ async function fetchABAPaywayQR({ storeId, reference, amount, currency, items })
 
     const hash = crypto.createHmac('sha512', apiKey).update(hashStr).digest('base64');
 
+    // Callback URL for server-to-server pushback (must be HTTPS, publicly reachable, whitelisted)
+    const callbackUrl = process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}/api/callback?store=${storeId}`
+      : `https://pos-customer-display.vercel.app/api/callback?store=${storeId}`;
+    
+    // Base64 encode the callback URL as per ABA PayWay requirement
+    const returnUrlBase64 = Buffer.from(callbackUrl).toString('base64');
+
+    // Hash specification for generate-qr with return_url:
+    // req_time + merchant_id + tran_id + numAmount + items_base64 + '' + '' + '' + '' + '' + payment_option + return_url + '' + curr + '' + '' + '' + lifetime + qr_image_template
+    const hashStrWithCallback = req_time + merchantId + tran_id + numAmount + items_base64 +
+      '' + '' + '' + '' + '' + paymentOption +
+      returnUrlBase64 + '' + curr + '' + '' + '' + lifetime + qrImageTemplate;
+
+    const hashWithCallback = crypto.createHmac('sha512', apiKey).update(hashStrWithCallback).digest('base64');
+
     const payload = {
       req_time,
       merchant_id: merchantId,
@@ -109,10 +135,11 @@ async function fetchABAPaywayQR({ storeId, reference, amount, currency, items })
       amount: numAmount,
       currency: curr,
       payment_option: paymentOption,
+      return_url: returnUrlBase64,
       lifetime: 5,
       qr_image_template: qrImageTemplate,
       items: items_base64,
-      hash
+      hash: hashWithCallback
     };
 
     const controller = new AbortController();
@@ -287,6 +314,14 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
+    const redis = getRedis();
+    if (!redis) {
+      return res.status(503).json({
+        error: 'Upstash Redis not configured',
+        message: 'Please set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN in cPanel Environment Variables'
+      });
+    }
+
     const payload = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
 
     // Resolve store_id from Query param, Body store_id, or Odoo config_id
@@ -318,6 +353,29 @@ export default async function handler(req, res) {
     let isPayway = Boolean(qrString || qrImage);
     let paywayDebug = null;
     let paywayRes = null;
+
+    // Idempotency lock: prevent duplicate PayWay API calls for the same reference/tran_id
+    const lockKey = `order_lock_${reference}`;
+    let lockAcquired = false;
+    if (reqStatus !== 'SUCCESS' && !qrString && !qrImage && amountTotal > 0 && isPaymentMode) {
+      try {
+        const existingLock = await redis.get(lockKey);
+        if (existingLock) {
+          const lockData = typeof existingLock === 'string' ? JSON.parse(existingLock) : existingLock;
+          console.log(`[order] Duplicate request blocked for ref=${reference}, returning cached response`);
+          return res.status(200).json({
+            success: true,
+            store_id: storeId,
+            status: reqStatus,
+            message: 'Duplicate request. Previous transaction still in progress.',
+            _duplicate: true,
+            _payway_debug: lockData.paywayDebug || null,
+          });
+        }
+        await redis.set(lockKey, JSON.stringify({ storeId, reference, amountTotal, ts: Date.now() }), { ex: 30 });
+        lockAcquired = true;
+      } catch (_) {}
+    }
 
     // Fast cache check: if this order already has a generated genuine PayWay QR with same amount, reuse it!
     if (reqStatus !== 'SUCCESS' && !qrString && !qrImage && amountTotal > 0) {
@@ -357,6 +415,18 @@ export default async function handler(req, res) {
           isPayway = true;
         }
       }
+    }
+
+
+    // Release or update idempotency lock after PayWay call completes
+    if (lockAcquired) {
+      try {
+        if (paywayRes && (paywayRes.qrString || paywayRes.qrImage)) {
+          await redis.set(lockKey, JSON.stringify({ storeId, reference, amountTotal, ts: Date.now(), paywayDebug }), { ex: 30 });
+        } else {
+          await redis.del(lockKey);
+        }
+      } catch (_) {}
     }
 
     // 3. Dynamic EMVCo KHQR fallback only if PayWay failed or is unavailable
