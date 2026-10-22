@@ -109,7 +109,7 @@ Configure an **Automation / Webhook** in Odoo Studio on the `pos.order` model (t
     { "name": "Laneige Water Cream", "qty": 1, "price": 18.00 },
     { "name": "Lip Sleeping Mask",   "qty": 1, "price": 6.50 }
   ],
-  "qr_string": "00020101021229..."
+  "qr_string": "00020101..."
 }
 ```
 
@@ -172,3 +172,25 @@ ABA PayWay sends `status=00` (or `SUCCESS`) on successful payment. The callback 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+````
+POS ផ្ញើ order
+        ↓
+/api/order បង្កើត QR
+        ↓
+ផ្ញើ callback_url ទៅ ABA PayWay
+        ↓
+អតិថិជនស្កេន និងបង់ប្រាក់
+        ↓
+      ┌─────────────────┐
+      │                 │
+      ▼                 ▼
+ABA callback       status polling
+/api/callback      /check-transaction-2
+      │                 │
+      └────────┬────────┘
+               ▼
+       status = SUCCESS
+               ▼
+Customer display បង្ហាញ Paid
+```
+

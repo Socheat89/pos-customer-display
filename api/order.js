@@ -104,27 +104,15 @@ async function fetchABAPaywayQR({ storeId, reference, amount, currency, items })
     const qrImageTemplate = 'template3_color';
     const curr = currency || 'USD';
 
-    // Hash specification for generate-qr:
-    // req_time + merchant_id + tran_id + numAmount + items_base64 + '' + '' + '' + '' + '' + payment_option + '' + '' + curr + '' + '' + '' + lifetime + qr_image_template
-    const hashStr = req_time + merchantId + tran_id + numAmount + items_base64 +
-      '' + '' + '' + '' + '' + paymentOption +
-      '' + '' + curr + '' + '' + '' + lifetime + qrImageTemplate;
-
-    const hash = crypto.createHmac('sha512', apiKey).update(hashStr).digest('base64');
-
     // Callback URL for server-to-server pushback (must be HTTPS, publicly reachable, whitelisted)
-    const callbackUrl = process.env.VERCEL_URL
-      ? `https://${process.env.VERCEL_URL}/api/callback?store=${storeId}`
-      : `https://pos-customer-display.vercel.app/api/callback?store=${storeId}`;
-    
     // Base64 encode the callback URL as per ABA PayWay requirement
-    const returnUrlBase64 = Buffer.from(callbackUrl).toString('base64');
+    const callbackUrlBase64 = Buffer.from(callbackUrl).toString('base64');
 
-    // Hash specification for generate-qr with return_url:
-    // req_time + merchant_id + tran_id + numAmount + items_base64 + '' + '' + '' + '' + '' + payment_option + return_url + '' + curr + '' + '' + '' + lifetime + qr_image_template
+    // Hash specification for generate-qr with callback_url:
+    // req_time + merchant_id + tran_id + amount + items + '' + '' + '' + '' + '' + payment_option + callback_url + '' + currency + '' + '' + '' + lifetime + qr_image_template
     const hashStrWithCallback = req_time + merchantId + tran_id + numAmount + items_base64 +
       '' + '' + '' + '' + '' + paymentOption +
-      returnUrlBase64 + '' + curr + '' + '' + '' + lifetime + qrImageTemplate;
+      callbackUrlBase64 + '' + curr + '' + '' + '' + lifetime + qrImageTemplate;
 
     const hashWithCallback = crypto.createHmac('sha512', apiKey).update(hashStrWithCallback).digest('base64');
 
@@ -135,7 +123,7 @@ async function fetchABAPaywayQR({ storeId, reference, amount, currency, items })
       amount: numAmount,
       currency: curr,
       payment_option: paymentOption,
-      return_url: returnUrlBase64,
+      callback_url: callbackUrlBase64,
       lifetime: 5,
       qr_image_template: qrImageTemplate,
       items: items_base64,
@@ -499,5 +487,4 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: err.message });
   }
 }
-
 
