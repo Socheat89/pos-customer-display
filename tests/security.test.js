@@ -9,12 +9,16 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { csvEscape, redactSecrets, resolveCanonicalStoreId } from '../api/security.js';
 import { getStoreCredentials } from '../api/credentials.js';
 
 const TEST_PORT = 3987;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+const TEST_PROMO_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-promo-test-'));
 
 const TEST_ENV = {
   ...process.env,
@@ -35,7 +39,8 @@ const TEST_ENV = {
   ABA_PAYWAY_MERCHANT_ID_POS_1: '',
   ABA_PAYWAY_PUBLIC_KEY_POS_1: '',
   UPSTASH_REDIS_REST_URL: '',
-  UPSTASH_REDIS_REST_TOKEN: ''
+  UPSTASH_REDIS_REST_TOKEN: '',
+  PROMOTIONS_DIR: TEST_PROMO_DIR
 };
 
 let serverProc = null;
@@ -64,6 +69,7 @@ test.after(() => {
   if (serverProc && !serverProc.killed) {
     serverProc.kill('SIGTERM');
   }
+  try { fs.rmSync(TEST_PROMO_DIR, { recursive: true, force: true }); } catch (_) {}
 });
 
 test('Unit: store credential isolation has zero cross-store fallback', () => {
@@ -262,4 +268,81 @@ test('Admin key can access /api/transactions safely', async () => {
   const data = await res.json();
   assert.equal(data.success, true);
   assert.ok(Array.isArray(data.results));
+});
+
+test('Promotions API enforces auth, magic bytes, store filtering, toggle, and delete', async () => {
+  // Unauthenticated admin list and upload must fail with 401
+  assert.equal((await fetch(`${BASE_URL}/api/promotions/admin`)).status, 401);
+  assert.equal((await fetch(`${BASE_URL}/api/promotions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image_data_url: 'data:image/png;base64,iVBORw0KGgo=' })
+  })).status, 401);
+
+  // Spoofed non-image bytes must be rejected with 400
+  const spoofRes = await fetch(`${BASE_URL}/api/promotions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Key': TEST_ENV.ADMIN_API_KEY
+    },
+    body: JSON.stringify({
+      title: 'Evil HTML',
+      image_data_url: `data:image/png;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}`
+    })
+  });
+  assert.equal(spoofRes.status, 400);
+
+  // Upload valid 1x1 PNG targeted strictly to SK KS2 (pos_18)
+  const validPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const createRes = await fetch(`${BASE_URL}/api/promotions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Key': TEST_ENV.ADMIN_API_KEY
+    },
+    body: JSON.stringify({
+      title: 'December Sale KS2',
+      stores: ['pos_18'],
+      placement: 'both',
+      duration_sec: 5,
+      image_data_url: `data:image/png;base64,${validPngB64}`
+    })
+  });
+  assert.equal(createRes.status, 201);
+  const created = (await createRes.json()).promotion;
+  assert.ok(created?.id);
+
+  // Public list for KS2 includes it; NR3 does NOT see it
+  const ks2List = (await (await fetch(`${BASE_URL}/api/promotions?store=pos_18`)).json()).promotions;
+  const nr3List = (await (await fetch(`${BASE_URL}/api/promotions?store=pos_1`)).json()).promotions;
+  assert.equal(ks2List.length, 1);
+  assert.equal(nr3List.length, 0);
+
+  // Serving uploaded image returns image/png + nosniff
+  const imgRes = await fetch(`${BASE_URL}${created.url}`);
+  assert.equal(imgRes.status, 200);
+  assert.equal(imgRes.headers.get('content-type'), 'image/png');
+  assert.equal(imgRes.headers.get('x-content-type-options'), 'nosniff');
+
+  // Toggle OFF hides poster from public KS2 list
+  const toggleRes = await fetch(`${BASE_URL}/api/promotions/${created.id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Key': TEST_ENV.ADMIN_API_KEY
+    },
+    body: JSON.stringify({ active: false })
+  });
+  assert.equal(toggleRes.status, 200);
+  const ks2AfterOff = (await (await fetch(`${BASE_URL}/api/promotions?store=pos_18`)).json()).promotions;
+  assert.equal(ks2AfterOff.length, 0);
+
+  // Delete removes record and file
+  const delRes = await fetch(`${BASE_URL}/api/promotions/${created.id}`, {
+    method: 'DELETE',
+    headers: { 'X-Admin-Key': TEST_ENV.ADMIN_API_KEY }
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal((await fetch(`${BASE_URL}${created.url}`)).status, 404);
 });

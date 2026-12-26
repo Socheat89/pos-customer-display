@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="km" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Promotion Posters Panel — SK COSMETIC</title>
+  <link rel="icon" type="image/svg+xml"
+    href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23C08207'/><text x='12' y='17' text-anchor='middle' font-size='14' font-weight='900' fill='white' font-family='Arial'>P</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --gold: #C08207;
+      --gold-dark: #9A6704;
+      --gold-bg: #FEF9EC;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --text: #0F172A;
+      --muted: #64748B;
+      --border: #E2E8F0;
+      --danger: #DC2626;
+      --danger-bg: #FEF2F2;
+      --ok: #059669;
+      --ok-bg: #ECFDF5;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Kantumruy Pro', 'Plus Jakarta Sans', -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      padding: 24px 16px 60px;
+    }
+    .container { max-width: 1180px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 24px;
+      margin-bottom: 22px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .brand-mark {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, #DF9B16, #9A6704);
+      color: #fff; font-weight: 800; font-size: 20px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 6px 16px rgba(192, 130, 7, 0.25);
+    }
+    .brand h1 { font-size: 19px; font-weight: 700; }
+    .brand p { font-size: 12.5px; color: var(--muted); }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 14px; border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff; color: var(--text);
+      font-family: inherit; font-size: 13px; font-weight: 600;
+      cursor: pointer; text-decoration: none;
+      transition: all 0.15s ease;
+    }
+    .btn:hover:not(:disabled) { background: #F1F5F9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-gold {
+      background: var(--gold); color: #fff; border-color: var(--gold);
+    }
+    .btn-gold:hover:not(:disabled) { background: var(--gold-dark); }
+    .btn-danger {
+      color: var(--danger); border-color: #FECACA; background: var(--danger-bg);
+    }
+    .btn-danger:hover:not(:disabled) { background: #FEE2E2; }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+    /* Auth Gate */
+    .auth-card {
+      max-width: 460px; margin: 60px auto;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 20px; padding: 32px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+      text-align: center;
+    }
+    .auth-card h2 { font-size: 20px; margin-bottom: 8px; }
+    .auth-card p { font-size: 13.5px; color: var(--muted); margin-bottom: 20px; }
+    .auth-row { display: flex; gap: 8px; }
+
+    /* Form Controls */
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%; padding: 9px 12px;
+      border: 1px solid var(--border); border-radius: 10px;
+      font-family: inherit; font-size: 13.5px;
+      background: #fff; color: var(--text);
+      outline: none; transition: border-color 0.15s;
+    }
+    input:focus, select:focus { border-color: var(--gold); }
+
+    /* Toast */
+    #toast {
+      position: fixed; bottom: 24px; right: 24px; z-index: 999;
+      padding: 12px 18px; border-radius: 12px;
+      font-size: 13.5px; font-weight: 600;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18);
+      display: none; max-width: 360px;
+    }
+    #toast.ok { display: block; background: #065F46; color: #fff; }
+    #toast.err { display: block; background: #991B1B; color: #fff; }
+
+    /* Layout Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .card h2 {
+      font-size: 16px; font-weight: 700; margin-bottom: 14px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block; font-size: 12.5px; font-weight: 600;
+      color: #334155; margin-bottom: 6px;
+    }
+    .row-2 { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+
+    .dropzone {
+      border: 2px dashed #CBD5E1;
+      border-radius: 14px;
+      padding: 18px;
+      text-align: center;
+      cursor: pointer;
+      background: #F8FAFC;
+      transition: all 0.15s ease;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--gold);
+      background: var(--gold-bg);
+    }
+    .dropzone p { font-size: 13px; color: var(--muted); }
+    .dropzone strong { color: var(--gold-dark); }
+    #upload-preview {
+      max-width: 100%; max-height: 220px;
+      border-radius: 10px; margin-top: 10px;
+      display: none; object-fit: contain;
+      background: #0F172A08;
+    }
+
+    .checks { display: flex; flex-wrap: wrap; gap: 8px; }
+    .check-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 10px; border-radius: 999px;
+      border: 1px solid var(--border);
+      font-size: 12.5px; cursor: pointer; background: #fff;
+      user-select: none;
+    }
+    .check-chip input { accent-color: var(--gold); }
+
+    /* Poster List */
+    .poster-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+    }
+    .poster-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      background: #fff;
+      display: flex; flex-direction: column;
+      transition: box-shadow 0.15s;
+    }
+    .poster-card:hover { box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06); }
+    .poster-card.inactive { opacity: 0.58; }
+    .poster-thumb-wrap {
+      width: 100%; height: 180px; background: #0F172A;
+      display: flex; align-items: center; justify-content: center;
+      position: relative; overflow: hidden;
+    }
+    .poster-thumb {
+      width: 100%; height: 100%; object-fit: cover;
+    }
+    .status-pill {
+      position: absolute; top: 8px; left: 8px;
+      padding: 3px 9px; border-radius: 999px;
+      font-size: 11px; font-weight: 700;
+    }
+    .status-pill.on { background: var(--ok-bg); color: var(--ok); }
+    .status-pill.off { background: #E2E8F0; color: #475569; }
+    .order-badge {
+      position: absolute; top: 8px; right: 8px;
+      background: rgba(15, 23, 42, 0.72); color: #fff;
+      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+    }
+
+    .poster-body { padding: 12px; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+    .poster-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .tag {
+      font-size: 11px; font-weight: 600;
+      padding: 2px 7px; border-radius: 6px;
+      background: #F1F5F9; color: #334155;
+    }
+    .tag.gold { background: var(--gold-bg); color: var(--gold-dark); border: 1px solid #F3E0B0; }
+    .poster-actions {
+      display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px;
+      border-top: 1px solid #F1F5F9;
+    }
+    .empty {
+      text-align: center; padding: 48px 16px; color: var(--muted);
+      font-size: 14px; grid-column: 1 / -1;
+    }
+    .hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div>
+          <h1>Promotion Posters Panel</h1>
+          <p>គ្រប់គ្រងរូបភាព Poster ផ្សព្វផ្សាយលើអេក្រង់ Customer Display (SK COSMETIC)</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a href="/?store=pos_18" target="_blank" class="btn btn-sm">Preview SK KS2</a>
+        <a href="/?store=pos_1" target="_blank" class="btn btn-sm">Preview SK NR3</a>
+        <button id="btn-logout" class="btn btn-sm hidden">Sign Out</button>
+      </div>
+    </header>
+
+    <!-- Login Card -->
+    <div id="auth-section" class="auth-card hidden">
+      <h2>ចូលប្រើ Promotions Panel</h2>
+      <p>សូមបញ្ចូល <strong>PROMO_ADMIN_KEY</strong> (ឬ <strong>ADMIN_API_KEY</strong> / <strong>API_SECRET_KEY</strong>) ពី Coolify។ សោរក្សាទុកតែក្នុង Tab នេះប៉ុណ្ណោះ។</p>
+      <div class="auth-row">
+        <input type="password" id="input-key" placeholder="Enter Admin Key..." autocomplete="off" />
+        <button id="btn-login" class="btn btn-gold">ចូល</button>
+      </div>
+      <p id="auth-error" style="color:var(--danger);font-size:12.5px;margin-top:12px;"></p>
+    </div>
+
+    <!-- Main Dashboard -->
+    <div id="app-section" class="grid hidden">
+      <!-- Upload Form -->
+      <section class="card">
+        <h2>+ បន្ថែម Poster ថ្មី</h2>
+
+        <div class="field">
+          <label>ជ្រើសរូបភាព (PNG, JPG, WebP, GIF — អតិបរមា 5 MB)</label>
+          <div id="dropzone" class="dropzone">
+            <input type="file" id="input-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+            <p>ចុចទីនេះ ឬទាញរូបមកដាក់<br /><strong>Choose Poster Image</strong></p>
+            <img id="upload-preview" alt="Preview" />
+          </div>
+          <p class="hint">ណែនាំ៖ ទំហំ 1200×1600 (Portrait) ឬ 1920×1080 (Landscape) ដើម្បីច្បាស់ស្អាត។</p>
+        </div>
+
+        <div class="field">
+          <label for="input-title">ចំណងជើង (Title — optional)</label>
+          <input type="text" id="input-title" maxlength="80" placeholder="ឧ. Promotion ពិសេស ខែធ្នូ 20%" />
+        </div>
+
+        <div class="field">
+          <label>បង្ហាញលើសាខាណាខ្លះ?</label>
+          <div class="checks" id="store-checks">
+            <label class="check-chip"><input type="checkbox" value="all" checked /> គ្រប់សាខា (All)</label>
+            <label class="check-chip"><input type="checkbox" value="pos_18" /> SK KS2 (pos_18)</label>
+            <label class="check-chip"><input type="checkbox" value="pos_1" /> SK NR3 (pos_1)</label>
+            <label class="check-chip"><input type="checkbox" value="sk_ckd" /> SK CKD</label>
+          </div>
+        </div>
+
+        <div class="row-2 field">
+          <div>
+            <label for="select-placement">ទីតាំងបង្ហាញ</label>
+            <select id="select-placement">
+              <option value="both">ទាំងពីរ (Welcome &amp; Order)</option>
+              <option value="idle">តែអេក្រង់ Welcome (IDLE)</option>
+              <option value="pending">តែផ្នែកឆ្វេងពេលគិតលុយ</option>
+            </select>
+          </div>
+          <div>
+            <label for="input-duration">រយៈពេល (វិនាទី)</label>
+            <input type="number" id="input-duration" min="2" max="60" value="6" />
+          </div>
+        </div>
+
+        <button id="btn-upload" class="btn btn-gold" style="width:100%;padding:11px;">
+          Upload &amp; បង្ហាញលើអេក្រង់
+        </button>
+      </section>
+
+      <!-- Active Posters List -->
+      <section class="card">
+        <h2>
+          <span>Poster ទាំងអស់</span>
+          <span id="poster-count" class="tag gold">0 / 30</span>
+        </h2>
+        <div id="poster-list" class="poster-grid">
+          <div class="empty">កំពុងផ្ទុក…</div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'sk_promo_admin_key';
+      let selectedDataUrl = '';
+      let posters = [];
+
+      const els = {
+        authSection: document.getElementById('auth-section'),
+        appSection: document.getElementById('app-section'),
+        inputKey: document.getElementById('input-key'),
+        btnLogin: document.getElementById('btn-login'),
+        btnLogout: document.getElementById('btn-logout'),
+        authError: document.getElementById('auth-error'),
+        dropzone: document.getElementById('dropzone'),
+        inputFile: document.getElementById('input-file'),
+        preview: document.getElementById('upload-preview'),
+        inputTitle: document.getElementById('input-title'),
+        storeChecks: document.getElementById('store-checks'),
+        selectPlacement: document.getElementById('select-placement'),
+        inputDuration: document.getElementById('input-duration'),
+        btnUpload: document.getElementById('btn-upload'),
+        posterCount: document.getElementById('poster-count'),
+        posterList: document.getElementById('poster-list'),
+        toast: document.getElementById('toast')
+      };
+
+      function showToast(msg, type = 'ok') {
+        els.toast.textContent = msg;
+        els.toast.className = type;
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { els.toast.className = ''; }, 3200);
+      }
+
+      function getKey() {
+        return sessionStorage.getItem(STORAGE_KEY) || '';
+      }
+
+      function authHeaders(extra = {}) {
+        const key = getKey();
+        return key ? { ...extra, 'X-API-Key': key } : { ...extra };
+      }
+
+      function showAuth(errMsg = '') {
+        els.authSection.classList.remove('hidden');
+        els.appSection.classList.add('hidden');
+        els.btnLogout.classList.add('hidden');
+        els.authError.textContent = errMsg;
+      }
+
+      function showApp() {
+        els.authSection.classList.add('hidden');
+        els.appSection.classList.remove('hidden');
+        els.btnLogout.classList.remove('hidden');
+        els.authError.textContent = '';
+      }
+
+      function escapeHtml(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function storeLabel(code) {
+        if (code === 'all') return 'All Stores';
+        if (code === 'pos_18') return 'SK KS2';
+        if (code === 'pos_1') return 'SK NR3';
+        if (code === 'sk_ckd') return 'SK CKD';
+        return code;
+      }
+
+      function placementLabel(p) {
+        if (p === 'idle') return 'Welcome Only';
+        if (p === 'pending') return 'Order Left Only';
+        return 'Both Screens';
+      }
+
+      async function loadPosters() {
+        try {
+          const res = await fetch('/api/promotions/admin', { headers: authHeaders() });
+          if (res.status === 401 || res.status === 403 || res.status === 503) {
+            const err = await res.json().catch(() => ({}));
+            if (getKey()) {
+              sessionStorage.removeItem(STORAGE_KEY);
+            }
+            showAuth(err.error || 'សូមបញ្ចូល Admin Key ឱ្យត្រឹមត្រូវ។');
+            return;
+          }
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          posters = data.promotions || [];
+          els.posterCount.textContent = `${posters.length} / ${data.max_posters || 30}`;
+          showApp();
+          renderPosters();
+        } catch (err) {
+          showAuth(`មិនអាចភ្ជាប់ Server: ${err.message}`);
+        }
+      }
+
+      function renderPosters() {
+        if (!posters.length) {
+          els.posterList.innerHTML = '<div class="empty">មិនទាន់មាន Poster នៅឡើយ។<br />Upload រូបភាពដំបូងនៅផ្នែកខាងឆ្វេង!</div>';
+          return;
+        }
+
+        els.posterList.innerHTML = posters.map((p, idx) => {
+          const storeTags = (p.stores || ['all']).map(s => `<span class="tag gold">${escapeHtml(storeLabel(s))}</span>`).join('');
+          const kb = p.size ? `${Math.round(p.size / 1024)} KB` : '';
+          return `
+            <article class="poster-card ${p.active ? '' : 'inactive'}">
+              <div class="poster-thumb-wrap">
+                <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.title || 'Poster')}" class="poster-thumb" loading="lazy" />
+                <span class="status-pill ${p.active ? 'on' : 'off'}">${p.active ? 'ACTIVE' : 'OFF'}</span>
+                <span class="order-badge">#${idx + 1}</span>
+              </div>
+              <div class="poster-body">
+                <div class="poster-title" title="${escapeHtml(p.title || 'Promotion Poster')}">${escapeHtml(p.title || 'Promotion Poster')}</div>
+                <div class="meta-tags">
+                  ${storeTags}
+                  <span class="tag">${escapeHtml(placementLabel(p.placement))}</span>
+                  <span class="tag">${p.duration_sec}s</span>
+                  ${kb ? `<span class="tag">${kb}</span>` : ''}
+                </div>
+                <div class="poster-actions">
+                  <button class="btn btn-sm" data-action="toggle" data-id="${p.id}" data-active="${p.active ? '1' : '0'}">
+                    ${p.active ? 'បិទ (Off)' : 'បើក (On)'}
+                  </button>
+                  <button class="btn btn-sm" data-action="move" data-dir="up" data-id="${p.id}" ${idx === 0 ? 'disabled' : ''}>▲</button>
+                  <button class="btn btn-sm" data-action="move" data-dir="down" data-id="${p.id}" ${idx === posters.length - 1 ? 'disabled' : ''}>▼</button>
+                  <button class="btn btn-sm btn-danger" data-action="delete" data-id="${p.id}" style="margin-left:auto;">លុប</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+      }
+
+      // Login & Logout
+      els.btnLogin.addEventListener('click', () => {
+        const val = els.inputKey.value.trim();
+        if (!val) {
+          els.authError.textContent = 'សូមវាយ Admin Key ជាមុន។';
+          return;
+        }
+        sessionStorage.setItem(STORAGE_KEY, val);
+        els.inputKey.value = '';
+        loadPosters();
+      });
+      els.inputKey.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') els.btnLogin.click();
+      });
+      els.btnLogout.addEventListener('click', () => {
+        sessionStorage.removeItem(STORAGE_KEY);
+        posters = [];
+        showAuth('');
+      });
+
+      // Store checkbox coordination ("All" vs specific stores)
+      els.storeChecks.addEventListener('change', (e) => {
+        const target = e.target;
+        if (target.tagName !== 'INPUT') return;
+        const boxes = Array.from(els.storeChecks.querySelectorAll('input'));
+        const allBox = boxes.find(b => b.value === 'all');
+        const others = boxes.filter(b => b.value !== 'all');
+        if (target === allBox && allBox.checked) {
+          others.forEach(b => { b.checked = false; });
+        } else if (target !== allBox && target.checked) {
+          allBox.checked = false;
+        } else if (!others.some(b => b.checked)) {
+          allBox.checked = true;
+        }
+      });
+
+      // File Picker & Drag/Drop
+      function handleFile(file) {
+        if (!file) return;
+        if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+          showToast('គាំទ្រតែរូបភាព PNG, JPG, WebP, ឬ GIF ប៉ុណ្ណោះ។', 'err');
+          return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          showToast('ទំហំរូបភាពធំជាង 5 MB! សូមបង្រួមទំហំជាមុន។', 'err');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          selectedDataUrl = String(reader.result || '');
+          els.preview.src = selectedDataUrl;
+          els.preview.style.display = 'inline-block';
+        };
+        reader.readAsDataURL(file);
+      }
+
+      els.dropzone.addEventListener('click', () => els.inputFile.click());
+      els.inputFile.addEventListener('change', (e) => handleFile(e.target.files?.[0]));
+      els.dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        els.dropzone.classList.add('dragover');
+      });
+      els.dropzone.addEventListener('dragleave', () => els.dropzone.classList.remove('dragover'));
+      els.dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        els.dropzone.classList.remove('dragover');
+        handleFile(e.dataTransfer?.files?.[0]);
+      });
+
+      // Upload Poster
+      els.btnUpload.addEventListener('click', async () => {
+        if (!selectedDataUrl) {
+          showToast('សូមជ្រើសរូបភាព Poster ជាមុន។', 'err');
+          return;
+        }
+        const stores = Array.from(els.storeChecks.querySelectorAll('input:checked')).map(b => b.value);
+        els.btnUpload.disabled = true;
+        els.btnUpload.textContent = 'កំពុង Upload…';
+
+        try {
+          const res = await fetch('/api/promotions', {
+            method: 'POST',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              title: els.inputTitle.value.trim(),
+              stores: stores.length ? stores : ['all'],
+              placement: els.selectPlacement.value,
+              duration_sec: Number(els.inputDuration.value) || 6,
+              active: true,
+              image_data_url: selectedDataUrl
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+          selectedDataUrl = '';
+          els.inputFile.value = '';
+          els.inputTitle.value = '';
+          els.preview.src = '';
+          els.preview.style.display = 'none';
+          showToast('✅ Upload Poster ជោគជ័យ! អេក្រង់អតិថិជននឹង update ក្នុងរយៈពេលប៉ុន្មានវិនាទី។');
+          await loadPosters();
+        } catch (err) {
+          showToast(`Upload បរាជ័យ៖ ${err.message}`, 'err');
+        } finally {
+          els.btnUpload.disabled = false;
+          els.btnUpload.textContent = 'Upload & បង្ហាញលើអេក្រង់';
+        }
+      });
+
+      // Poster Actions (Toggle / Reorder / Delete)
+      els.posterList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        const id = btn.dataset.id;
+
+        try {
+          if (action === 'toggle') {
+            const nextActive = btn.dataset.active !== '1';
+            const res = await fetch(`/api/promotions/${id}`, {
+              method: 'PATCH',
+              headers: authHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ active: nextActive })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            showToast(nextActive ? 'បានបើកបង្ហាញ Poster' : 'បានបិទ Poster បណ្ដោះអាសន្ន');
+            await loadPosters();
+          } else if (action === 'move') {
+            const res = await fetch(`/api/promotions/${id}`, {
+              method: 'PATCH',
+              headers: authHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ move: btn.dataset.dir })
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            await loadPosters();
+          } else if (action === 'delete') {
+            if (!confirm('តើអ្នកពិតជាចង់លុប Poster នេះមែនទេ?')) return;
+            const res = await fetch(`/api/promotions/${id}`, {
+              method: 'DELETE',
+              headers: authHeaders()
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            showToast('បានលុប Poster រួចរាល់');
+            await loadPosters();
+          }
+        } catch (err) {
+          showToast(`បរាជ័យ៖ ${err.message}`, 'err');
+        }
+      });
+
+      // Init
+      if (getKey()) {
+        loadPosters();
+      } else {
+        showAuth('');
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -22,6 +22,14 @@ import statusHandler from './api/status.js';
 import resetHandler from './api/reset.js';
 import callbackHandler from './api/callback.js';
 import transactionsHandler from './api/transactions.js';
+import {
+  createPromotion,
+  deletePromotion,
+  getPublicPromotions,
+  listAdminPromotions,
+  servePromotionFile,
+  updatePromotion
+} from './api/promotions.js';
 import { getStoreCredentials } from './api/credentials.js';
 import { stopAllPaywayPollers } from './api/paywayPoller.js';
 import {
@@ -58,6 +66,7 @@ const statusLimiter = createRateLimiter({ windowMs: 60_000, max: 180, name: 'sta
 const writeLimiter = createRateLimiter({ windowMs: 60_000, max: 90, name: 'write' });
 const callbackLimiter = createRateLimiter({ windowMs: 60_000, max: 60, name: 'callback' });
 const auditLimiter = createRateLimiter({ windowMs: 60_000, max: 30, name: 'audit' });
+const promoLimiter = createRateLimiter({ windowMs: 60_000, max: 60, name: 'promotions' });
 
 // Lightweight cached Redis ping (avoids exhausting Upstash quota on frequent health checks)
 let _redisHealthCache = { status: 'unconfigured', checkedAt: 0 };
@@ -152,6 +161,15 @@ app.all(['/api/transactions', '/api/logs'], auditLimiter, async (req, res) => {
   }
 });
 
+// Promotion Posters API (public read + admin-authenticated CRUD)
+app.get('/api/promotions/file/:filename', servePromotionFile);
+app.get('/api/promotions/admin', promoLimiter, listAdminPromotions);
+app.get('/api/promotions', statusLimiter, getPublicPromotions);
+app.post('/api/promotions', promoLimiter, createPromotion);
+app.patch('/api/promotions/:id', promoLimiter, updatePromotion);
+app.post('/api/promotions/:id', promoLimiter, updatePromotion);
+app.delete('/api/promotions/:id', promoLimiter, deletePromotion);
+
 // Reject unknown /api/* routes with JSON 404 (never return HTML index page)
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
@@ -164,6 +182,12 @@ const publicDir = path.join(__dirname, 'public');
 app.get(['/transactions', '/logs', '/audit'], (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(publicDir, 'transactions.html'));
+});
+
+// Dedicated route for Promotion Posters Management Panel
+app.get(['/promotions', '/posters', '/ads'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(path.join(publicDir, 'promotions.html'));
 });
 
 app.use(express.static(publicDir, {

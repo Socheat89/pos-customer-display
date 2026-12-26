@@ -29,7 +29,7 @@
     rel="stylesheet" />
 
   <!-- Unified Design System Stylesheet -->
-  <link rel="stylesheet" href="/css/style.css?v=20261110_logo_only_v4" />
+  <link rel="stylesheet" href="/css/style.css?v=20261226_promo_v1" />
 
   <!-- qrcode-generator: robust full-version QR code engine for long KHQR strings -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
@@ -59,7 +59,16 @@
        ╚══════════════════════════════════════════════════════╝ -->
     <section id="screen-idle" aria-label="Welcome screen" aria-live="polite">
 
-      <div class="idle-luxe-card">
+      <!-- Promotion Poster Slideshow Layer (shown automatically when active posters exist) -->
+      <div id="idle-promo-stage" class="promo-stage promo-stage-idle hidden" aria-hidden="true">
+        <div class="promo-slides" id="idle-promo-slides"></div>
+        <div class="promo-dots" id="idle-promo-dots"></div>
+        <div class="promo-corner-brand">
+          <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic" />
+        </div>
+      </div>
+
+      <div class="idle-luxe-card" id="idle-default-card">
         <div class="idle-brand-container">
           <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="idle-brand-logo" />
         </div>
@@ -88,10 +97,19 @@
        ╚══════════════════════════════════════════════════════╝ -->
     <section id="screen-pending" class="hidden" aria-label="Order and payment screen" aria-live="polite">
 
-      <!-- ── LEFT PANEL: Brand Logo Showcase (48%) ── -->
+      <!-- ── LEFT PANEL: Brand Logo Showcase / Promotion Posters (48%) ── -->
       <div class="panel-left">
 
-        <div class="brand-hero-wrapper">
+        <!-- Promotion Poster Slideshow Layer (shown automatically when active posters exist) -->
+        <div id="pending-promo-stage" class="promo-stage promo-stage-pending hidden" aria-hidden="true">
+          <div class="promo-slides" id="pending-promo-slides"></div>
+          <div class="promo-dots" id="pending-promo-dots"></div>
+          <div class="promo-corner-brand promo-corner-brand-sm">
+            <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic" />
+          </div>
+        </div>
+
+        <div class="brand-hero-wrapper" id="pending-default-brand">
           <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="hero-brand-logo" />
           <!-- Hidden order ref placeholder for JS DOM compatibility -->
           <span id="order-ref-chip" class="hidden" style="display: none;"></span>
@@ -334,7 +352,7 @@
   </div><!-- /#app -->
 
   <!-- Client logic — cache-busted on every deploy via ?v= timestamp -->
-  <script src="/js/app.js?v=20261226_exact_img_v1"></script>
+  <script src="/js/app.js?v=20261226_promo_v1"></script>
 
 </body>
 

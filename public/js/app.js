@@ -832,7 +832,118 @@
     }
 
     startPolling();
+    startPromotionsSync();
     console.log(`[app] Initialised — store=${STORE_ID}${REGISTER_ID ? ` register=${REGISTER_ID}` : ""} | endpoint=${STATUS_ENDPOINT}`);
+  }
+
+  // ── Promotion Posters Slideshow Sync ─────────────────────────
+  const PROMO_POLL_INTERVAL_MS = 15000;
+  let lastPromoVersion = null;
+  let promoPollTimer = null;
+
+  function createSlideshowController(stageId, slidesId, dotsId, fallbackId) {
+    let list = [];
+    let index = 0;
+    let timer = null;
+
+    function stop() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+
+    function showSlide(i) {
+      const slidesEl = document.getElementById(slidesId);
+      const dotsEl = document.getElementById(dotsId);
+      if (!slidesEl) return;
+      const slides = slidesEl.querySelectorAll('.promo-slide');
+      const dots = dotsEl ? dotsEl.querySelectorAll('.promo-dot') : [];
+      slides.forEach((s, idx) => s.classList.toggle('active', idx === i));
+      dots.forEach((d, idx) => d.classList.toggle('active', idx === i));
+    }
+
+    function scheduleNext() {
+      stop();
+      if (list.length <= 1) return;
+      const durationMs = Math.max(2, Number(list[index]?.duration_sec || 6)) * 1000;
+      timer = setTimeout(() => {
+        index = (index + 1) % list.length;
+        showSlide(index);
+        scheduleNext();
+      }, durationMs);
+    }
+
+    function update(items) {
+      const stageEl = document.getElementById(stageId);
+      const slidesEl = document.getElementById(slidesId);
+      const dotsEl = document.getElementById(dotsId);
+      const fallbackEl = document.getElementById(fallbackId);
+      if (!stageEl || !slidesEl) return;
+
+      stop();
+      list = Array.isArray(items) ? items : [];
+      index = 0;
+
+      if (list.length === 0) {
+        stageEl.classList.add('hidden');
+        slidesEl.innerHTML = '';
+        if (dotsEl) dotsEl.innerHTML = '';
+        if (fallbackEl) fallbackEl.style.display = '';
+        return;
+      }
+
+      if (fallbackEl) fallbackEl.style.display = 'none';
+      stageEl.classList.remove('hidden');
+
+      slidesEl.innerHTML = list.map((p, idx) => {
+        const safeUrl = escapeHtml(p.url);
+        const safeTitle = escapeHtml(p.title || 'Promotion');
+        return `<div class="promo-slide${idx === 0 ? ' active' : ''}">
+          <div class="promo-slide-bg" style="background-image:url('${safeUrl}')"></div>
+          <img class="promo-slide-img" src="${safeUrl}" alt="${safeTitle}" />
+        </div>`;
+      }).join('');
+
+      if (dotsEl) {
+        dotsEl.innerHTML = list.length > 1
+          ? list.map((_, idx) => `<span class="promo-dot${idx === 0 ? ' active' : ''}"></span>`).join('')
+          : '';
+      }
+
+      showSlide(0);
+      scheduleNext();
+    }
+
+    return { update, stop };
+  }
+
+  const idleSlideshow = createSlideshowController('idle-promo-stage', 'idle-promo-slides', 'idle-promo-dots', 'idle-default-card');
+  const pendingSlideshow = createSlideshowController('pending-promo-stage', 'pending-promo-slides', 'pending-promo-dots', 'pending-default-brand');
+
+  async function fetchPromotions() {
+    try {
+      const url = `/api/promotions?store=${encodeURIComponent(STORE_ID)}&_t=${Date.now()}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.promotions)) return;
+      if (data.version === lastPromoVersion) return;
+      lastPromoVersion = data.version;
+
+      const idleItems = data.promotions.filter(p => p.placement === 'idle' || p.placement === 'both');
+      const pendingItems = data.promotions.filter(p => p.placement === 'pending' || p.placement === 'both');
+      idleSlideshow.update(idleItems);
+      pendingSlideshow.update(pendingItems);
+    } catch (_) {
+      // Non-critical: keep current display / logo visible
+    }
+  }
+
+  function startPromotionsSync() {
+    fetchPromotions();
+    if (promoPollTimer) clearInterval(promoPollTimer);
+    promoPollTimer = setInterval(fetchPromotions, PROMO_POLL_INTERVAL_MS);
   }
 
   // DOM ready guard
@@ -846,5 +957,8 @@
   window.addEventListener("beforeunload", () => {
     stopPolling();
     clearTimeout(successTimer);
+    if (promoPollTimer) clearInterval(promoPollTimer);
+    idleSlideshow.stop();
+    pendingSlideshow.stop();
   });
 })();

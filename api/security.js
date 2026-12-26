@@ -145,6 +145,7 @@ function getStoreDeviceToken(storeId) {
 export function isAnyAuthConfigured() {
   if (process.env.API_SECRET_KEY?.trim()) return true;
   if (process.env.ADMIN_API_KEY?.trim()) return true;
+  if (process.env.PROMO_ADMIN_KEY?.trim()) return true;
   for (const [k, v] of Object.entries(process.env)) {
     if (k.startsWith('DEVICE_TOKEN_') && v && String(v).trim()) return true;
   }
@@ -301,7 +302,7 @@ export function corsMiddleware(req, res, next) {
     if (isOriginAllowed(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Device-Token, X-Admin-Key');
     } else if (req.method === 'OPTIONS') {
       return res.status(403).json({ error: 'CORS origin not allowed.' });
