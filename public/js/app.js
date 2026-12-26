@@ -450,13 +450,13 @@
       pendingTranEl.textContent = data.tran_id || "—";
     }
 
-    // Render items only if item list or content actually changed (prevents DOM wipe & flickering "ញ៉ែកៗ")
+    // Render items only if item list, content, or actual image signature changed
     const itemsJson = JSON.stringify((data.items || []).map(i => [
       i.name,
       i.qty,
       i.price,
       i.line_total,
-      i.image ? 1 : 0
+      i.image ? `${i.image.length}:${String(i.image).slice(-12)}` : '0'
     ]));
     if (itemsJson !== lastRenderedItemsJson) {
       lastRenderedItemsJson = itemsJson;

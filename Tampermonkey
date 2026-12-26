@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Odoo POS Dynamic Store Extractor & Popup KHQR Sync
 // @namespace    http://tampermonkey.net/
-// @version      15.00
+// @version      15.01
 // @description  Auto-detect POS Store/Register ID and sync securely to SK Cosmetic Customer Display (Coolify / Docker) with Popup KHQR on Payment
 // @author       Doem Socheat
 // @match        *://skco-test-saas19-0917.odoo.com/*
@@ -434,115 +434,168 @@
         return s;
     }
 
-    function findProductImage(productId, productName, qty) {
+    function normalizeMatchName(str) {
+        return String(str || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+    }
+
+    /**
+     * Resolve exact numeric Odoo product.product ID from a catalog card element.
+     */
+    function getCardProductId(card) {
+        if (!card) return null;
+        const raw =
+            card.dataset?.productId ||
+            card.getAttribute?.('data-product-id') ||
+            card.__owl__?.component?.props?.product?.id ||
+            card.__owl__?.component?.props?.productId ||
+            card.__owl__?.component?.product?.id ||
+            null;
+        const num = Number(raw);
+        return Number.isFinite(num) && num > 0 ? num : null;
+    }
+
+    /**
+     * Read exact product name element from a catalog card (ignores prices/badges).
+     */
+    function getCardProductName(card) {
+        if (!card) return '';
+        const nameEl = card.querySelector?.('.product-name, .product-title, .name');
+        if (!nameEl) return '';
+        return normalizeMatchName(nameEl.innerText || nameEl.textContent || '');
+    }
+
+    /**
+     * Strictly resolves a product's image.
+     * NEVER uses loose substring `.includes()` matching (which matched hairpins/accessories
+     * to unrelated shampoo/lotion items). Priority: exact productId -> exact full name.
+     */
+    function findProductImage(productId, productName, qty, productTmplId = null) {
         const cleanName = cleanProductName(productName, qty);
-        const lowerName = cleanName.toLowerCase();
-        const cacheKey = `${productId || ''}__${lowerName}`;
-        if (imageCache[cacheKey]) return imageCache[cacheKey];
+        const lowerName = normalizeMatchName(cleanName);
+        const numId = Number(productId);
+        const validId = Number.isFinite(numId) && numId > 0 ? numId : null;
+        const numTmplId = Number(productTmplId);
+        const validTmplId = Number.isFinite(numTmplId) && numTmplId > 0 ? numTmplId : null;
 
-        if (productId && imageCache[`id:${productId}`]) {
-            return imageCache[`id:${productId}`];
+        // Strict ID cache first (never let a name collision overwrite an ID-matched image)
+        if (validId && imageCache[`id:${validId}`]) {
+            return imageCache[`id:${validId}`];
         }
-        if (lowerName && imageCache[`name:${lowerName}`]) {
-            return imageCache[`name:${lowerName}`];
+        if (!validId && lowerName && lowerName.length >= 3 && imageCache[`exact:${lowerName}`]) {
+            return imageCache[`exact:${lowerName}`];
         }
 
-        // 1. Try from Odoo POS DB & Odoo 18 Models
+        // 1. Odoo POS in-memory DB & OWL Models (exact ID first, exact full name only as fallback)
         try {
             const pos = getOdooPos();
             if (pos) {
-                // By numeric or string productId
-                if (productId && (typeof productId === 'number' || typeof productId === 'string')) {
-                    const prod = (pos.db?.get_product_by_id?.(productId)) ||
-                        (pos.db?.product_by_id?.[productId]) ||
-                        (pos.models?.['product.product']?.get?.(productId));
-                    const imgData = prod?.image_128 || prod?.image_256 || prod?.image_512;
-                    if (imgData && imgData.length > 30) {
-                        const src = imgData.startsWith('data:') ? imgData : `data:image/png;base64,${imgData}`;
-                        imageCache[cacheKey] = src;
-                        imageCache[`id:${productId}`] = src;
-                        return src;
+                let matchedProd = null;
+                if (validId) {
+                    matchedProd =
+                        pos.db?.get_product_by_id?.(validId) ||
+                        pos.db?.product_by_id?.[validId] ||
+                        pos.models?.['product.product']?.get?.(validId) ||
+                        null;
+                }
+
+                if (!matchedProd && !validId && lowerName && lowerName.length >= 3 && lowerName !== 'item') {
+                    const allProds =
+                        pos.models?.['product.product']?.getAll?.() ||
+                        (pos.models?.['product.product']?.records ? Object.values(pos.models['product.product'].records) : null) ||
+                        (pos.db?.product_by_id ? Object.values(pos.db.product_by_id) : []);
+                    for (const p of allProds) {
+                        const dName = normalizeMatchName(p.display_name);
+                        const pName = normalizeMatchName(p.name);
+                        if ((dName && dName === lowerName) || (pName && pName === lowerName)) {
+                            matchedProd = p;
+                            break;
+                        }
                     }
                 }
 
-                // By productName search in pos.models or pos.db
-                if (lowerName && lowerName !== 'item') {
-                    const allProds = pos.models?.['product.product']?.getAll?.() ||
-                        pos.models?.['product.product']?.records ||
-                        (pos.db?.product_by_id ? Object.values(pos.db.product_by_id) : []);
-                    for (const p of allProds) {
-                        const pName = (p.display_name || p.name || '').toLowerCase();
-                        if (pName && (pName === lowerName || pName.includes(lowerName) || lowerName.includes(pName))) {
-                            const imgData = p.image_128 || p.image_256 || p.image_512;
-                            if (imgData && imgData.length > 30) {
-                                const src = imgData.startsWith('data:') ? imgData : `data:image/png;base64,${imgData}`;
-                                imageCache[cacheKey] = src;
-                                if (p.id) imageCache[`id:${p.id}`] = src;
-                                imageCache[`name:${lowerName}`] = src;
-                                return src;
-                            }
-                            if (p.id && !productId) {
-                                productId = p.id;
-                                break;
-                            }
-                        }
+                if (matchedProd) {
+                    const imgData = matchedProd.image_128 || matchedProd.image_256 || matchedProd.image_512;
+                    if (typeof imgData === 'string' && imgData.length > 30) {
+                        const src = imgData.startsWith('data:') ? imgData : `data:image/png;base64,${imgData}`;
+                        const resolvedId = Number(matchedProd.id) || validId;
+                        if (resolvedId) imageCache[`id:${resolvedId}`] = src;
+                        else if (lowerName.length >= 3) imageCache[`exact:${lowerName}`] = src;
+                        return src;
+                    }
+                    if (!validId && Number(matchedProd.id) > 0) {
+                        return findProductImage(matchedProd.id, productName, qty, matchedProd.product_tmpl_id?.id || matchedProd.product_tmpl_id);
                     }
                 }
             }
         } catch (_) { }
 
-        // 2. Scan Catalog Cards in DOM
-        const cards = document.querySelectorAll('.product, .product-card, article.product, [data-product-id]');
-        for (const c of cards) {
-            const cardId = c.dataset?.productId || c.getAttribute('data-product-id') || c.__owl__?.component?.props?.product?.id;
-            const nameEl = c.querySelector('.product-name, .name, .product-title, .product-content');
-            const cardName = (nameEl ? nameEl.innerText : c.innerText || '').trim().toLowerCase();
+        // 2. Scan Catalog Cards in DOM — strict two-pass search (Pass 1: exact productId, Pass 2: exact name)
+        const cards = Array.from(document.querySelectorAll('.product, .product-card, article.product, [data-product-id]'));
+        let matchedCard = null;
+        if (validId) {
+            matchedCard = cards.find(c => getCardProductId(c) === validId) || null;
+        }
+        if (!matchedCard && !validId && lowerName && lowerName.length >= 3 && lowerName !== 'item') {
+            matchedCard = cards.find(c => {
+                const cName = getCardProductName(c);
+                return cName && cName === lowerName;
+            }) || null;
+        }
 
-            const matchId = productId && String(cardId) === String(productId);
-            const matchName = lowerName && lowerName !== 'item' && cardName && (cardName === lowerName || cardName.includes(lowerName) || lowerName.includes(cardName));
+        if (matchedCard) {
+            const img = matchedCard.querySelector('img');
+            let imgUrl = img?.getAttribute('src') || img?.src || '';
+            if (imgUrl && !imgUrl.startsWith('data:') && !imgUrl.startsWith('http')) {
+                try { imgUrl = new URL(imgUrl, window.location.origin).href; } catch (_) { }
+            }
+            if (!imgUrl) {
+                const bgEl = matchedCard.querySelector('.product-img, [style*="background-image"]');
+                const m = (bgEl?.style?.backgroundImage || '').match(/url\(['"]?(.*?)['"]?\)/);
+                if (m) imgUrl = m[1];
+            }
 
-            if (matchId || matchName) {
-                const img = c.querySelector('img');
-                let imgUrl = img?.src;
-                if (!imgUrl) {
-                    const bgEl = c.querySelector('.product-img, [style*="background-image"]');
-                    const m = (bgEl?.style?.backgroundImage || '').match(/url\(['"]?(.*?)['"]?\)/);
-                    if (m) imgUrl = m[1];
+            if (imgUrl && !imgUrl.includes('placeholder')) {
+                const b64 = img ? getBase64FromImg(img) : null;
+                if (b64) {
+                    if (validId) imageCache[`id:${validId}`] = b64;
+                    else if (lowerName.length >= 3) imageCache[`exact:${lowerName}`] = b64;
+                    return b64;
                 }
-
-                if (imgUrl && !imgUrl.includes('placeholder')) {
-                    const b64 = img ? getBase64FromImg(img) : null;
-                    if (b64) {
-                        imageCache[cacheKey] = b64;
-                        if (productId) imageCache[`id:${productId}`] = b64;
-                        if (lowerName) imageCache[`name:${lowerName}`] = b64;
-                        return b64;
-                    }
-                    // Fetch as Base64 in background
+                const storeKey = validId ? `id:${validId}` : (lowerName.length >= 3 ? `exact:${lowerName}` : null);
+                if (storeKey && !imageCache[`fetching:${storeKey}`]) {
+                    imageCache[`fetching:${storeKey}`] = true;
                     fetchImageAsBase64(imgUrl, (resB64) => {
                         if (resB64) {
-                            imageCache[cacheKey] = resB64;
-                            if (productId) imageCache[`id:${productId}`] = resB64;
-                            if (lowerName) imageCache[`name:${lowerName}`] = resB64;
+                            imageCache[storeKey] = resB64;
+                            lastKey = ''; // Force re-sync with verified Base64 image
                         }
                     });
-                    imageCache[cacheKey] = imgUrl;
-                    return imgUrl;
                 }
+                if (storeKey) imageCache[storeKey] = imgUrl;
+                return imgUrl;
             }
         }
 
-        // 3. Fallback: Request direct Odoo web/image as Base64 by numeric productId
-        const numId = Number(productId);
-        if (numId && !isNaN(numId) && numId > 0) {
-            const url = `${window.location.origin}/web/image?model=product.product&id=${numId}&field=image_128`;
-            fetchImageAsBase64(url, (resB64) => {
-                if (resB64) {
-                    imageCache[cacheKey] = resB64;
-                    imageCache[`id:${numId}`] = resB64;
-                }
-            });
-            imageCache[cacheKey] = url;
+        // 3. Direct Odoo /web/image endpoint by exact numeric product.product ID (or product.template ID)
+        if (validId || validTmplId) {
+            const model = validId ? 'product.product' : 'product.template';
+            const idToUse = validId || validTmplId;
+            const url = `${window.location.origin}/web/image?model=${model}&id=${idToUse}&field=image_128`;
+            const storeKey = validId ? `id:${validId}` : `tmpl:${validTmplId}`;
+            if (!imageCache[`fetching:${storeKey}`]) {
+                imageCache[`fetching:${storeKey}`] = true;
+                fetchImageAsBase64(url, (resB64) => {
+                    if (resB64) {
+                        imageCache[storeKey] = resB64;
+                        if (validId) imageCache[`id:${validId}`] = resB64;
+                        lastKey = ''; // Force re-sync once real Odoo image finishes loading
+                    }
+                });
+            }
+            if (validId) imageCache[`id:${validId}`] = url;
             return url;
         }
 
@@ -705,25 +758,31 @@
         name = cleanProductName(name, qty);
         if (!name) name = 'Item';
 
-        // ៥. ស្រង់រូបភាព (Product Image)
+        // ៥. ស្រង់រូបភាព (Product Image — strict exact ID first, never fuzzy match)
+        const prodTmplId =
+            (typeof prod?.product_tmpl_id === 'number' ? prod.product_tmpl_id : null) ||
+            (Array.isArray(prod?.product_tmpl_id) ? prod.product_tmpl_id[0] : null) ||
+            (typeof prod?.product_tmpl_id?.id === 'number' ? prod.product_tmpl_id.id : null) ||
+            null;
+
         let img = null;
-        // ទាញផ្ទាល់ពី Product Record ក្នុង Memory
+        // Direct Base64 from exact product record in memory
         const rawImg = prod?.image_128 || prod?.image_256 || prod?.image_512 || l?.product_id?.image_128;
-        if (rawImg && rawImg.length > 30) {
+        if (typeof rawImg === 'string' && rawImg.length > 30) {
             img = rawImg.startsWith('data:') ? rawImg : `data:image/png;base64,${rawImg}`;
         }
 
-        // DOM Image
-        if (!img && el) {
+        // Strict ID / exact-name resolver (preferred over DOM order row guessing)
+        if (!img) {
+            img = findProductImage(prodId, name, qty, prodTmplId);
+        }
+
+        // Only inspect DOM orderline <img> when no productId was available
+        if (!img && !prodId && el) {
             const domImg = el.querySelector('img');
             if (domImg && domImg.src && !domImg.src.includes('placeholder')) {
                 img = getBase64FromImg(domImg) || domImg.src;
             }
-        }
-
-        // Search Catalog
-        if (!img) {
-            img = findProductImage(prodId, name, qty);
         }
 
         const uom = prod?.uom_id?.[1] || prod?.uom_id?.name || l?.product_uom_id?.name || l?.uom_name || '';
@@ -1070,7 +1129,10 @@
                 cachedRef = 'POS-' + Math.floor(1000 + Math.random() * 9000);
             }
             const orderRef = currentRef || cachedRef;
-            const itemsKey = items.map(i => `${i.name}_${i.qty}_${i.price}_${i.image ? '1' : '0'}`).join('|');
+            const itemsKey = items.map(i => {
+                const imgSig = i.image ? `${i.image.length}:${i.image.slice(-12)}` : '0';
+                return `${i.name}_${i.qty}_${i.price}_${imgSig}`;
+            }).join('|');
             const key = `${STORE_ID}|${total}|${qrAmount}|${showQR}|${itemsKey}|${orderRef}|${currency}`;
 
             if (total > 0 && key !== lastKey) {
