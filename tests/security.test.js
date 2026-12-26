@@ -345,4 +345,42 @@ test('Promotions API enforces auth, magic bytes, store filtering, toggle, and de
   });
   assert.equal(delRes.status, 200);
   assert.equal((await fetch(`${BASE_URL}${created.url}`)).status, 404);
+
+  // Same-origin POST must pass CSRF even if CORS_ALLOWED_ORIGINS does not list host
+  const sameOriginUrlRes = await fetch(`${BASE_URL}/api/promotions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Origin': `http://127.0.0.1:${TEST_PORT}`,
+      'X-Forwarded-Host': `127.0.0.1:${TEST_PORT}`,
+      'X-Admin-Key': TEST_ENV.ADMIN_API_KEY
+    },
+    body: JSON.stringify({
+      title: 'External Link Promo',
+      stores: ['all'],
+      placement: 'idle',
+      image_url: 'https://i.ibb.co/rRYJVdWQ/1.png'
+    })
+  });
+  assert.equal(sameOriginUrlRes.status, 201);
+  const urlPromo = (await sameOriginUrlRes.json()).promotion;
+  assert.equal(urlPromo.source_type, 'url');
+  assert.equal(urlPromo.url, 'https://i.ibb.co/rRYJVdWQ/1.png');
+
+  // Block dangerous / private URLs (javascript:, localhost, private IP)
+  const badUrlRes = await fetch(`${BASE_URL}/api/promotions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Admin-Key': TEST_ENV.ADMIN_API_KEY
+    },
+    body: JSON.stringify({ image_url: 'http://127.0.0.1:8000/secret.png' })
+  });
+  assert.equal(badUrlRes.status, 400);
+
+  // Cleanup URL promo
+  await fetch(`${BASE_URL}/api/promotions/${urlPromo.id}`, {
+    method: 'DELETE',
+    headers: { 'X-Admin-Key': TEST_ENV.ADMIN_API_KEY }
+  });
 });

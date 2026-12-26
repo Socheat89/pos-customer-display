@@ -233,6 +233,20 @@
       font-size: 14px; grid-column: 1 / -1;
     }
     .hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+    .mode-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      background: #F1F5F9; padding: 4px; border-radius: 10px;
+      margin-bottom: 14px;
+    }
+    .mode-tab {
+      border: none; background: transparent; padding: 7px 10px;
+      border-radius: 8px; font-family: inherit; font-size: 12.5px;
+      font-weight: 600; color: #475569; cursor: pointer;
+    }
+    .mode-tab.active {
+      background: #fff; color: var(--gold-dark);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -270,7 +284,12 @@
       <section class="card">
         <h2>+ បន្ថែម Poster ថ្មី</h2>
 
-        <div class="field">
+        <div class="mode-tabs" role="tablist">
+          <button type="button" class="mode-tab active" id="tab-upload">Upload រូបភាព</button>
+          <button type="button" class="mode-tab" id="tab-url">ដាក់ Link (URL)</button>
+        </div>
+
+        <div class="field" id="pane-upload">
           <label>ជ្រើសរូបភាព (PNG, JPG, WebP, GIF — អតិបរមា 5 MB)</label>
           <div id="dropzone" class="dropzone">
             <input type="file" id="input-file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
@@ -278,6 +297,15 @@
             <img id="upload-preview" alt="Preview" />
           </div>
           <p class="hint">ណែនាំ៖ ទំហំ 1200×1600 (Portrait) ឬ 1920×1080 (Landscape) ដើម្បីច្បាស់ស្អាត។</p>
+        </div>
+
+        <div class="field hidden" id="pane-url">
+          <label for="input-url">Image Link (URL — https://...)</label>
+          <input type="text" id="input-url" placeholder="https://i.ibb.co/.../poster.jpg" autocomplete="off" />
+          <div style="text-align:center;margin-top:8px;">
+            <img id="url-preview" alt="URL Preview" referrerpolicy="no-referrer" style="max-width:100%;max-height:220px;border-radius:10px;display:none;object-fit:contain;" />
+          </div>
+          <p class="hint">ប្រើ Direct Image Link (ឧ. ImgBB, Cloudinary, CDN, etc.)។</p>
         </div>
 
         <div class="field">
@@ -336,6 +364,7 @@
 
       const STORAGE_KEY = 'sk_promo_admin_key';
       let selectedDataUrl = '';
+      let inputMode = 'upload'; // 'upload' | 'url'
       let posters = [];
 
       const els = {
@@ -345,6 +374,12 @@
         btnLogin: document.getElementById('btn-login'),
         btnLogout: document.getElementById('btn-logout'),
         authError: document.getElementById('auth-error'),
+        tabUpload: document.getElementById('tab-upload'),
+        tabUrl: document.getElementById('tab-url'),
+        paneUpload: document.getElementById('pane-upload'),
+        paneUrl: document.getElementById('pane-url'),
+        inputUrl: document.getElementById('input-url'),
+        urlPreview: document.getElementById('url-preview'),
         dropzone: document.getElementById('dropzone'),
         inputFile: document.getElementById('input-file'),
         preview: document.getElementById('upload-preview'),
@@ -357,6 +392,31 @@
         posterList: document.getElementById('poster-list'),
         toast: document.getElementById('toast')
       };
+
+      function setMode(mode) {
+        inputMode = mode;
+        const isUrl = mode === 'url';
+        els.tabUpload.classList.toggle('active', !isUrl);
+        els.tabUrl.classList.toggle('active', isUrl);
+        els.paneUpload.classList.toggle('hidden', isUrl);
+        els.paneUrl.classList.toggle('hidden', !isUrl);
+      }
+      els.tabUpload.addEventListener('click', () => setMode('upload'));
+      els.tabUrl.addEventListener('click', () => setMode('url'));
+
+      els.inputUrl.addEventListener('input', () => {
+        const val = els.inputUrl.value.trim();
+        if (/^https?:\/\/.+/i.test(val)) {
+          els.urlPreview.src = val;
+          els.urlPreview.style.display = 'inline-block';
+        } else {
+          els.urlPreview.style.display = 'none';
+          els.urlPreview.src = '';
+        }
+      });
+      els.urlPreview.addEventListener('error', () => {
+        els.urlPreview.style.display = 'none';
+      });
 
       function showToast(msg, type = 'ok') {
         els.toast.textContent = msg;
@@ -440,11 +500,11 @@
 
         els.posterList.innerHTML = posters.map((p, idx) => {
           const storeTags = (p.stores || ['all']).map(s => `<span class="tag gold">${escapeHtml(storeLabel(s))}</span>`).join('');
-          const kb = p.size ? `${Math.round(p.size / 1024)} KB` : '';
+          const kb = p.size ? `${Math.round(p.size / 1024)} KB` : (p.source_type === 'url' ? 'LINK' : '');
           return `
             <article class="poster-card ${p.active ? '' : 'inactive'}">
               <div class="poster-thumb-wrap">
-                <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.title || 'Poster')}" class="poster-thumb" loading="lazy" />
+                <img src="${escapeHtml(p.url)}" alt="${escapeHtml(p.title || 'Poster')}" class="poster-thumb" loading="lazy" referrerpolicy="no-referrer" />
                 <span class="status-pill ${p.active ? 'on' : 'off'}">${p.active ? 'ACTIVE' : 'OFF'}</span>
                 <span class="order-badge">#${idx + 1}</span>
               </div>
@@ -539,38 +599,53 @@
         handleFile(e.dataTransfer?.files?.[0]);
       });
 
-      // Upload Poster
+      // Upload Poster (File Upload or External Image Link)
       els.btnUpload.addEventListener('click', async () => {
-        if (!selectedDataUrl) {
-          showToast('សូមជ្រើសរូបភាព Poster ជាមុន។', 'err');
-          return;
-        }
         const stores = Array.from(els.storeChecks.querySelectorAll('input:checked')).map(b => b.value);
+        const body = {
+          title: els.inputTitle.value.trim(),
+          stores: stores.length ? stores : ['all'],
+          placement: els.selectPlacement.value,
+          duration_sec: Number(els.inputDuration.value) || 6,
+          active: true
+        };
+
+        if (inputMode === 'url') {
+          const urlVal = els.inputUrl.value.trim();
+          if (!/^https?:\/\/.+/i.test(urlVal)) {
+            showToast('សូមដាក់ Link រូបភាព https:// ឬ http:// ឱ្យត្រឹមត្រូវ។', 'err');
+            return;
+          }
+          body.image_url = urlVal;
+        } else {
+          if (!selectedDataUrl) {
+            showToast('សូមជ្រើសរូបភាព Poster ជាមុន (ឬប្តូរទៅ "ដាក់ Link (URL)")។', 'err');
+            return;
+          }
+          body.image_data_url = selectedDataUrl;
+        }
+
         els.btnUpload.disabled = true;
-        els.btnUpload.textContent = 'កំពុង Upload…';
+        els.btnUpload.textContent = 'កំពុងរក្សាទុក…';
 
         try {
           const res = await fetch('/api/promotions', {
             method: 'POST',
             headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({
-              title: els.inputTitle.value.trim(),
-              stores: stores.length ? stores : ['all'],
-              placement: els.selectPlacement.value,
-              duration_sec: Number(els.inputDuration.value) || 6,
-              active: true,
-              image_data_url: selectedDataUrl
-            })
+            body: JSON.stringify(body)
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
           selectedDataUrl = '';
           els.inputFile.value = '';
+          els.inputUrl.value = '';
           els.inputTitle.value = '';
           els.preview.src = '';
           els.preview.style.display = 'none';
-          showToast('✅ Upload Poster ជោគជ័យ! អេក្រង់អតិថិជននឹង update ក្នុងរយៈពេលប៉ុន្មានវិនាទី។');
+          els.urlPreview.src = '';
+          els.urlPreview.style.display = 'none';
+          showToast('✅ រក្សាទុក Poster ជោគជ័យ! អេក្រង់អតិថិជននឹង update ក្នុងរយៈពេលប៉ុន្មានវិនាទី។');
           await loadPosters();
         } catch (err) {
           showToast(`Upload បរាជ័យ៖ ${err.message}`, 'err');

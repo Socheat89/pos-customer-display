@@ -233,7 +233,15 @@ export function getAllowedOrigins() {
   const raw = process.env.CORS_ALLOWED_ORIGINS || '';
   const origins = raw
     .split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
+    .map((o) => {
+      let clean = o.trim().replace(/\/+$/, '');
+      if (!clean) return '';
+      // Auto-normalize bare hostnames (e.g. "www.skcosmetic.com") to https:// origin
+      if (!/^https?:\/\//i.test(clean)) {
+        clean = `https://${clean}`;
+      }
+      return clean;
+    })
     .filter(Boolean);
 
   // Always include APP_URL if set
@@ -246,10 +254,27 @@ export function getAllowedOrigins() {
 }
 
 /**
+ * Determine whether an Origin matches the current request's own Host (same-origin).
+ */
+function isSameOrigin(origin, req) {
+  if (!origin || !req) return false;
+  try {
+    const oUrl = new URL(origin);
+    const forwardedHost = req.headers?.['x-forwarded-host'];
+    const rawHost = (typeof forwardedHost === 'string' && forwardedHost.split(',')[0].trim()) || req.headers?.host || '';
+    if (!rawHost) return false;
+    return oUrl.host.toLowerCase() === rawHost.toLowerCase();
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
  * Determine whether an Origin header is permitted.
  */
-export function isOriginAllowed(origin) {
+export function isOriginAllowed(origin, req = null) {
   if (!origin) return true; // Non-browser clients (curl, Tampermonkey GM_xmlhttpRequest, PayWay webhook)
+  if (req && isSameOrigin(origin, req)) return true; // Always allow same-origin admin panels (/promotions, /transactions)
   const cleanOrigin = origin.trim().replace(/\/+$/, '');
   const allowed = getAllowedOrigins();
 
@@ -299,7 +324,7 @@ export function securityHeadersMiddleware(req, res, next) {
 export function corsMiddleware(req, res, next) {
   const origin = req.headers.origin;
   if (origin) {
-    if (isOriginAllowed(origin)) {
+    if (isOriginAllowed(origin, req)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');

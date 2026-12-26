@@ -176,17 +176,48 @@ function normalizeDuration(raw) {
   return Math.min(Math.max(Math.round(n), 2), 60);
 }
 
+/** Validate external image URL (https:// or http:// public URL only; blocks javascript:/data:/localhost/private IPs). */
+function validateExternalImageUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s || s.length > 2048) return null;
+  let u;
+  try {
+    u = new URL(s);
+  } catch (_) {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+    host === '0.0.0.0' ||
+    host === '::1'
+  ) {
+    return null;
+  }
+  return u.href;
+}
+
 function formatPosterPublic(p) {
   return {
     id: p.id,
     title: p.title || '',
-    url: `/api/promotions/file/${p.filename}`,
+    url: p.external_url ? p.external_url : `/api/promotions/file/${p.filename}`,
+    source_type: p.external_url ? 'url' : 'upload',
     placement: p.placement || 'both',
     duration_sec: normalizeDuration(p.duration_sec),
     stores: Array.isArray(p.stores) ? p.stores : ['all'],
     sort_order: Number(p.sort_order || 0),
     active: Boolean(p.active),
-    mime: p.mime || 'image/jpeg',
+    mime: p.mime || (p.external_url ? 'external/url' : 'image/jpeg'),
     size: Number(p.size || 0),
     created_at: p.created_at || null,
     updated_at: p.updated_at || null
@@ -261,7 +292,7 @@ export function listAdminPromotions(req, res) {
   });
 }
 
-/** Admin: upload a new promotional poster via JSON Base64 data URL. */
+/** Admin: upload a new promotional poster via Base64 data URL OR external HTTPS image URL. */
 export function createPromotion(req, res) {
   const auth = checkPromoAdminAuth(req);
   if (!auth.ok) {
@@ -270,12 +301,62 @@ export function createPromotion(req, res) {
 
   try {
     const body = typeof req.body === 'object' && req.body !== null ? req.body : {};
+    const list = readIndex();
+    if (list.length >= MAX_POSTERS) {
+      return res.status(400).json({
+        success: false,
+        error: `Maximum poster limit (${MAX_POSTERS}) reached. Delete an old poster first.`
+      });
+    }
+
+    const rawExternalUrl = String(body.image_url || body.url || '').trim();
     const dataUrl = String(body.image_data_url || body.image || '').trim();
+    const maxOrder = list.reduce((m, p) => Math.max(m, Number(p.sort_order || 0)), 0);
+    const now = new Date().toISOString();
+    const title = String(body.title || '').trim().slice(0, 80);
+    const id = crypto.randomBytes(8).toString('hex');
+
+    // Mode A: External Image Link (URL)
+    if (rawExternalUrl && !dataUrl) {
+      const validUrl = validateExternalImageUrl(rawExternalUrl);
+      if (!validUrl) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid image URL. Use a valid public https:// or http:// image link.'
+        });
+      }
+
+      const record = {
+        id,
+        title,
+        external_url: validUrl,
+        filename: null,
+        mime: 'external/url',
+        size: 0,
+        stores: normalizeStores(body.stores),
+        placement: normalizePlacement(body.placement),
+        duration_sec: normalizeDuration(body.duration_sec),
+        active: body.active !== undefined ? Boolean(body.active) : true,
+        sort_order: maxOrder + 1,
+        created_at: now,
+        updated_at: now
+      };
+
+      list.push(record);
+      writeIndex(list);
+      console.log(`[promotions] Created URL poster id=${id} (stores=${record.stores.join(',')}, placement=${record.placement})`);
+      return res.status(201).json({
+        success: true,
+        promotion: formatPosterPublic(record)
+      });
+    }
+
+    // Mode B: Base64 Image Upload
     const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
     if (!match) {
       return res.status(400).json({
         success: false,
-        error: 'Invalid image payload. Expected Base64 PNG, JPEG, WebP, or GIF.'
+        error: 'Provide an uploaded image (PNG/JPEG/WebP/GIF) or a valid image URL.'
       });
     }
 
@@ -298,23 +379,10 @@ export function createPromotion(req, res) {
       });
     }
 
-    const list = readIndex();
-    if (list.length >= MAX_POSTERS) {
-      return res.status(400).json({
-        success: false,
-        error: `Maximum poster limit (${MAX_POSTERS}) reached. Delete an old poster first.`
-      });
-    }
-
     ensurePromoDir();
-    const id = crypto.randomBytes(8).toString('hex');
     const filename = `promo_${id}.${detected.ext}`;
     const filePath = path.join(getPromoDir(), filename);
     fs.writeFileSync(filePath, buffer);
-
-    const maxOrder = list.reduce((m, p) => Math.max(m, Number(p.sort_order || 0)), 0);
-    const now = new Date().toISOString();
-    const title = String(body.title || '').trim().slice(0, 80);
 
     const record = {
       id,

@@ -901,7 +901,7 @@
         const safeTitle = escapeHtml(p.title || 'Promotion');
         return `<div class="promo-slide${idx === 0 ? ' active' : ''}">
           <div class="promo-slide-bg" style="background-image:url('${safeUrl}')"></div>
-          <img class="promo-slide-img" src="${safeUrl}" alt="${safeTitle}" />
+          <img class="promo-slide-img" src="${safeUrl}" alt="${safeTitle}" referrerpolicy="no-referrer" />
         </div>`;
       }).join('');
 
