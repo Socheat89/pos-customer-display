@@ -463,10 +463,16 @@
       renderItems(data.items || [], data.currency);
     }
 
-    // Update total bar
+    // Update total bar (with gentle pop animation when total changes)
     const sym = currencySymbol(data.currency);
     if (els.totalAmount) {
-      els.totalAmount.textContent = `${sym} ${formatAmount(data.amount_total || 0)}`;
+      const nextTotalText = `${sym} ${formatAmount(data.amount_total || 0)}`;
+      if (els.totalAmount.textContent !== nextTotalText) {
+        els.totalAmount.textContent = nextTotalText;
+        els.totalAmount.classList.remove("total-pop");
+        void els.totalAmount.offsetWidth;
+        els.totalAmount.classList.add("total-pop");
+      }
     }
     if (els.totalCurrency) {
       els.totalCurrency.textContent = '';
@@ -845,33 +851,82 @@
     let list = [];
     let index = 0;
     let timer = null;
+    let leaveTimer = null;
 
     function stop() {
       if (timer) {
         clearTimeout(timer);
         timer = null;
       }
+      if (leaveTimer) {
+        clearTimeout(leaveTimer);
+        leaveTimer = null;
+      }
     }
 
-    function showSlide(i) {
+    function showSlide(nextIdx, prevIdx = -1) {
       const slidesEl = document.getElementById(slidesId);
       const dotsEl = document.getElementById(dotsId);
       if (!slidesEl) return;
+
+      const durationSec = Math.max(2, Number(list[nextIdx]?.duration_sec || 6));
       const slides = slidesEl.querySelectorAll('.promo-slide');
       const dots = dotsEl ? dotsEl.querySelectorAll('.promo-dot') : [];
-      slides.forEach((s, idx) => s.classList.toggle('active', idx === i));
-      dots.forEach((d, idx) => d.classList.toggle('active', idx === i));
+
+      slides.forEach((s, idx) => {
+        if (idx === nextIdx) {
+          s.style.setProperty('--slide-duration', `${durationSec}s`);
+          s.classList.remove('leaving', 'active');
+          void s.offsetWidth; // restart Ken Burns animation cleanly
+          s.classList.add('active');
+        } else if (idx === prevIdx) {
+          s.classList.remove('active');
+          s.classList.add('leaving');
+        } else {
+          s.classList.remove('active', 'leaving');
+        }
+      });
+
+      if (prevIdx >= 0 && prevIdx !== nextIdx) {
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(() => {
+          slides[prevIdx]?.classList.remove('leaving');
+        }, 1200);
+      }
+
+      dots.forEach((d, idx) => {
+        if (idx === nextIdx) {
+          d.style.setProperty('--slide-duration', `${durationSec}s`);
+          d.classList.remove('active');
+          void d.offsetWidth; // restart live progress bar fill
+          d.classList.add('active');
+        } else {
+          d.classList.remove('active');
+        }
+      });
     }
 
     function scheduleNext() {
-      stop();
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (list.length <= 1) return;
       const durationMs = Math.max(2, Number(list[index]?.duration_sec || 6)) * 1000;
       timer = setTimeout(() => {
+        const prev = index;
         index = (index + 1) % list.length;
-        showSlide(index);
+        showSlide(index, prev);
         scheduleNext();
       }, durationMs);
+    }
+
+    function goTo(targetIdx) {
+      if (!list.length || targetIdx === index || targetIdx < 0 || targetIdx >= list.length) return;
+      const prev = index;
+      index = targetIdx;
+      showSlide(index, prev);
+      scheduleNext();
     }
 
     function update(items) {
@@ -896,22 +951,30 @@
       if (fallbackEl) fallbackEl.style.display = 'none';
       stageEl.classList.remove('hidden');
 
+      const isSingle = list.length === 1;
       slidesEl.innerHTML = list.map((p, idx) => {
         const safeUrl = escapeHtml(p.url);
-        const safeTitle = escapeHtml(p.title || 'Promotion');
-        return `<div class="promo-slide${idx === 0 ? ' active' : ''}">
+        const safeTitle = escapeHtml(p.title || '');
+        const kbClass = isSingle ? 'single-poster' : `kb-${idx % 3}`;
+        const durSec = Math.max(2, Number(p.duration_sec || 6));
+        const captionHtml = safeTitle ? `<div class="promo-caption">${safeTitle}</div>` : '';
+        return `<div class="promo-slide ${kbClass}" style="--slide-duration:${durSec}s">
           <div class="promo-slide-bg" style="background-image:url('${safeUrl}')"></div>
-          <img class="promo-slide-img" src="${safeUrl}" alt="${safeTitle}" referrerpolicy="no-referrer" />
+          <img class="promo-slide-img" src="${safeUrl}" alt="${safeTitle || 'Promotion'}" referrerpolicy="no-referrer" />
+          ${captionHtml}
         </div>`;
       }).join('');
 
       if (dotsEl) {
         dotsEl.innerHTML = list.length > 1
-          ? list.map((_, idx) => `<span class="promo-dot${idx === 0 ? ' active' : ''}"></span>`).join('')
+          ? list.map((_, idx) => `<button type="button" class="promo-dot" data-idx="${idx}" aria-label="Slide ${idx + 1}"></button>`).join('')
           : '';
+        dotsEl.querySelectorAll('.promo-dot').forEach((btn) => {
+          btn.addEventListener('click', () => goTo(Number(btn.dataset.idx)));
+        });
       }
 
-      showSlide(0);
+      showSlide(0, -1);
       scheduleNext();
     }
 
