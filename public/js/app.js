@@ -763,12 +763,14 @@
       }
 
       case "SUCCESS":
-      case "PAID":
-        if (currentState !== "SUCCESS" && lastHandledSuccessRef !== (data.reference || "SUCCESS")) {
-          lastHandledSuccessRef = data.reference || "SUCCESS";
+      case "PAID": {
+        const successKey = data.paid_tran_id || data.tran_id || data.reference || "SUCCESS";
+        if (currentState !== "SUCCESS" && lastHandledSuccessRef !== successKey) {
+          lastHandledSuccessRef = successKey;
           toSuccess(data);
         }
         break;
+      }
 
       case "EXPIRED":
       case "TIMEOUT":

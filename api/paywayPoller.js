@@ -88,13 +88,13 @@ export async function checkPaywayTransaction(tranId, storeId = null) {
       const pStatus = String(data?.data?.payment_status ?? data?.payment_status ?? '').toUpperCase();
       const pStatusCode = data?.data?.payment_status_code ?? data?.payment_status_code;
 
-      console.log(`[paywayPoller] tran_id=${tranId} (store=${resolvedStore}, outlet=${creds.outlet}) | payment_status=${pStatus} (${pStatusCode ?? '-'})`);
+      console.log(`[paywayPoller] tran_id=${tranId} (store=${resolvedStore}, outlet=${creds.outlet}) | api_code=${data?.status?.code ?? '-'} | payment_status=${pStatus || '-'} (${pStatusCode ?? '-'})`);
 
-      if (pStatus === 'APPROVED' || pStatus === 'PAID' || pStatus === 'SUCCESS') {
+      if (pStatus === 'APPROVED' || pStatus === 'PAID' || pStatus === 'SUCCESS' || pStatus === 'COMPLETED') {
         console.log(`[paywayPoller] Payment confirmed PAID for tran_id=${tranId} (status=${pStatus})`);
         return true;
       }
-      if (pStatusCode === 0 && (pStatus === 'APPROVED' || pStatus === 'COMPLETED' || pStatus === 'PAID')) {
+      if (pStatusCode === 0 && (pStatus === 'APPROVED' || pStatus === 'COMPLETED' || pStatus === 'PAID' || pStatus === 'SUCCESS')) {
         console.log(`[paywayPoller] Payment confirmed PAID for tran_id=${tranId} (code=0 status=${pStatus})`);
         return true;
       }
@@ -137,7 +137,7 @@ export function startPaywayPoller({ storeId, registerId = null, tranId }) {
 
   const lifetimeMinutes = Math.max(1, Number(process.env.PAYWAY_LIFETIME || 10));
   const maxDurationMs = lifetimeMinutes * 60 * 1000;
-  const successTtlSec = Math.max(30, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 120));
+  const successTtlSec = Math.max(10, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 15));
 
   console.log(`[paywayPoller] Starting strict 3000ms server-side polling for tran_id=${tranId} (slot=${memKey}, ttl=${lifetimeMinutes}m)`);
 
@@ -215,12 +215,29 @@ export function startPaywayPoller({ storeId, registerId = null, tranId }) {
         freshData.qr_string = null;
         freshData.qr_image = null;
         freshData.abapay_deeplink = null;
+        freshData.paid_tran_id = tranId;
         freshData.paid_at = new Date().toISOString();
         freshData.updated_at = Date.now();
 
         if (global._posMemorySessions) {
           global._posMemorySessions.set(memKey, freshData);
         }
+
+        // Auto-reset in-memory slot back to IDLE after display confirmation window
+        const resetTimer = setTimeout(() => {
+          const cur = global._posMemorySessions?.get(memKey);
+          if (cur && cur.status === 'SUCCESS' && cur.paid_tran_id === tranId) {
+            global._posMemorySessions.set(memKey, {
+              status: 'IDLE',
+              store_id: canonicalStore,
+              register_id: registerId || null,
+              outlet: cur.outlet || null,
+              updated_at: Date.now()
+            });
+            console.log(`[paywayPoller] Auto-reset slot=${memKey} to IDLE after SUCCESS display window.`);
+          }
+        }, successTtlSec * 1000);
+        if (resetTimer.unref) resetTimer.unref();
 
         if (redis) {
           try {

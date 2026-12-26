@@ -75,6 +75,21 @@ export default async function handler(req, res) {
     // Resolve store strictly from explicit store param or trusted Redis mapping
     let storeId = resolveCanonicalStoreId(query.store || query.store_id || body.store_id || body.store || null);
 
+    // Lookup in-memory pollers & sessions by tranId (works in RAM mode without Redis!)
+    if (!storeId && tranId) {
+      const poller = global._activePaywayPollers?.get(tranId);
+      if (poller?.storeId) {
+        storeId = poller.storeId;
+      } else if (global._posMemorySessions) {
+        for (const [, sess] of global._posMemorySessions.entries()) {
+          if (sess && sess.tran_id === tranId && sess.store_id) {
+            storeId = resolveCanonicalStoreId(sess.store_id);
+            break;
+          }
+        }
+      }
+    }
+
     if (!storeId && tranId && redis) {
       try {
         const mapped = await redis.get(`payway_tran_${tranId}`);
@@ -170,7 +185,7 @@ export default async function handler(req, res) {
 
     const memKey = buildMemoryKey(storeId, registerId);
     const redisKey = buildSessionKey(storeId, registerId);
-    const successTtlSec = Math.max(30, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 120));
+    const successTtlSec = Math.max(10, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 15));
 
     if (!global._posMemorySessions) global._posMemorySessions = new Map();
     let session = global._posMemorySessions.get(memKey) || null;
@@ -213,6 +228,22 @@ export default async function handler(req, res) {
     };
 
     global._posMemorySessions.set(memKey, updatedSession);
+
+    // Auto-reset in-memory slot back to IDLE after SUCCESS confirmation display window
+    const resetTimer = setTimeout(() => {
+      const cur = global._posMemorySessions?.get(memKey);
+      if (cur && cur.status === 'SUCCESS' && cur.paid_tran_id === tranId) {
+        global._posMemorySessions.set(memKey, {
+          status: 'IDLE',
+          store_id: storeId,
+          register_id: registerId || null,
+          outlet: cur.outlet || null,
+          updated_at: Date.now()
+        });
+        console.log(`[callback] Auto-reset slot=${memKey} to IDLE after SUCCESS display window.`);
+      }
+    }, successTtlSec * 1000);
+    if (resetTimer.unref) resetTimer.unref();
 
     if (redis) {
       try {

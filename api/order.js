@@ -424,10 +424,6 @@ export default async function handler(req, res) {
 
   try {
     const redis = getRedis();
-    if (!redis) {
-      console.warn('[order] Redis not configured; operating in in-memory mode.');
-    }
-
     const payload = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
 
     // Resolve store_id strictly from Query param, Body store_id, or Odoo config_id (no cross-store default!)
@@ -497,6 +493,33 @@ export default async function handler(req, res) {
       }
     }
 
+    // Guard: never let a delayed/heartbeat ACTIVE sync overwrite an already-CONFIRMED SUCCESS
+    // for the exact same order reference & payment amount.
+    if (!global._posMemorySessions) global._posMemorySessions = new Map();
+    const existingForSlot = global._posMemorySessions.get(memKey) || null;
+    if (
+      existingForSlot &&
+      existingForSlot.status === 'SUCCESS' &&
+      existingForSlot.reference === reference &&
+      Number(existingForSlot.qr_amount !== undefined ? existingForSlot.qr_amount : existingForSlot.amount_total) === paywayAmount &&
+      reqStatus !== 'SUCCESS' &&
+      (Date.now() - Number(existingForSlot.updated_at || 0)) < 15_000
+    ) {
+      console.log(`[order] Preserving confirmed SUCCESS for slot=${memKey}, ref=${reference} (ignoring stale ACTIVE heartbeat).`);
+      return res.status(200).json({
+        success: true,
+        store_id: storeId,
+        register_id: registerId || null,
+        outlet: creds.outlet,
+        status: 'SUCCESS',
+        reference,
+        tran_id: existingForSlot.paid_tran_id || existingForSlot.tran_id || null,
+        amount: paywayAmount,
+        currency,
+        is_payway: true
+      });
+    }
+
     // 1. Direct qrString / qrImage from payload
     let qrString = payload.qrString || payload.qr_string || payload.qr_code || payload.qr || null;
     let qrImage  = payload.qrImage || payload.qr_image || null;
@@ -504,31 +527,36 @@ export default async function handler(req, res) {
     let isPayway = Boolean(qrString || qrImage);
     let paywayDebug = null;
     let paywayRes = null;
+    let reusedTranId = null;
+    let reusedExpiresAt = null;
+    let reusedExistingTx = false;
 
     // In-memory mutex: prevents duplicate simultaneous PayWay API calls for the same slot, reference & QR amount
     const paywayKey = `${memKey}_${reference}_${paywayAmount}`;
 
-    // Fast cache check (strictly scoped to this store+register slot; null-safe for Redis)
-    if (reqStatus !== 'SUCCESS' && !qrString && !qrImage && paywayAmount > 0) {
+    // Fast cache check (strictly scoped to this store+register slot; preserves ORIGINAL tran_id!)
+    if (reqStatus !== 'SUCCESS' && !qrString && !qrImage && paywayAmount > 0 && isPaymentMode) {
       try {
-        let prev = global._posMemorySessions?.get(memKey) || null;
+        let prev = existingForSlot;
         if (!prev && redis) {
           const prevRaw = await redis.get(redisKey);
           if (prevRaw) {
             prev = typeof prevRaw === 'string' ? JSON.parse(prevRaw) : prevRaw;
           }
         }
-        if (prev && prev.reference === reference) {
+        if (prev && prev.reference === reference && prev.tran_id && prev.status !== 'SUCCESS' && prev.status !== 'EXPIRED') {
           const prevAmt = Number(prev.qr_amount !== undefined ? prev.qr_amount : prev.amount_total);
           const notExpired = !prev.qr_expires_at || Date.now() < Number(prev.qr_expires_at);
-          if (prevAmt === paywayAmount && notExpired) {
-            if (prev.is_payway || prev.qr_image || !isPaymentMode) {
-              qrString = prev.qr_string;
-              qrImage  = prev.qr_image;
-              deeplink = prev.abapay_deeplink;
-              isPayway = Boolean(prev.is_payway || prev.qr_image);
-              paywayDebug = prev._payway_debug || null;
-            }
+          if (prevAmt === paywayAmount && notExpired && (prev.is_payway && (prev.qr_image || prev.qr_string))) {
+            qrString = prev.qr_string;
+            qrImage  = prev.qr_image;
+            deeplink = prev.abapay_deeplink;
+            isPayway = true;
+            paywayDebug = prev._payway_debug || null;
+            reusedTranId = prev.tran_id;
+            reusedExpiresAt = prev.qr_expires_at || null;
+            reusedExistingTx = true;
+            console.log(`[order] Reusing active PayWay QR + tran_id=${reusedTranId} for slot=${memKey} (ref=${reference}, amount=${paywayAmount})`);
           }
         }
       } catch (_) {}
@@ -582,7 +610,8 @@ export default async function handler(req, res) {
       qrString = process.env.DEFAULT_KHQR_STRING;
     }
 
-    const tran_id_used = paywayRes?.tran_id || (() => {
+    // CRITICAL: Preserve original PayWay tran_id when reusing a cached QR so polling tracks the REAL transaction!
+    const tran_id_used = reusedTranId || paywayRes?.tran_id || (() => {
       const s = String(reference || `T${Date.now()}`).replace(/[^a-zA-Z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 13);
       const timeSuffix = Date.now().toString().slice(-6);
       return (s && s.length >= 2 && s !== '-') ? `${s}-${timeSuffix}`.slice(0, 20) : `POS-${Date.now().toString().slice(-8)}`;
@@ -591,7 +620,7 @@ export default async function handler(req, res) {
     // Standardize isolated session data (with strict expiration TTLs)
     const now = Date.now();
     const qrExpiresAt = (reqStatus !== 'SUCCESS' && isPaymentMode && (qrString || qrImage))
-      ? now + (lifetimeMinutes * 60 * 1000)
+      ? (reusedExpiresAt || (now + (lifetimeMinutes * 60 * 1000)))
       : null;
 
     const sessionData = {
@@ -638,8 +667,8 @@ export default async function handler(req, res) {
       }
     }
 
-    // Audit Log & Long-Term Storage: Record transaction for ABA PayWay investigation
-    if (isPaymentMode && tran_id_used && paywayAmount > 0) {
+    // Audit Log & Long-Term Storage: Record NEW transaction for ABA PayWay investigation
+    if (isPaymentMode && !reusedExistingTx && tran_id_used && paywayAmount > 0) {
       recordTransactionCreated({
         tranId: tran_id_used,
         reference,
@@ -657,13 +686,14 @@ export default async function handler(req, res) {
       }).catch(err => console.warn('[order] Transaction audit log error:', err.message));
     }
 
-    console.log(`[order] Saved isolated session slot=${memKey} (${creds.outlet}), status=${reqStatus}, total=${amountTotal}, ref=${reference}, tran_id=${tran_id_used}`);
+    console.log(`[order] Saved isolated session slot=${memKey} (${creds.outlet}), status=${reqStatus}, show_qr=${isPaymentMode}, total=${amountTotal}, ref=${reference}, tran_id=${tran_id_used}${reusedExistingTx ? ' (reused)' : ''}`);
 
     // Manage strict 3000ms server-side ABA PayWay background poller
-    if (reqStatus === 'SUCCESS') {
+    if (reqStatus === 'SUCCESS' || !isPaymentMode) {
+      // Stop any stale poller when payment is complete, order changed, or cashier left QR screen
       stopPaywayPoller(registerId ? memKey : storeId);
       if (tran_id_used) stopPaywayPoller(tran_id_used);
-    } else if (isPaymentMode && tran_id_used) {
+    } else if (isPaymentMode && isPayway && tran_id_used) {
       startPaywayPoller({ storeId, registerId, tranId: tran_id_used });
     }
 

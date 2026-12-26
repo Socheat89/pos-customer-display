@@ -83,7 +83,7 @@ export default async function handler(req, res) {
   const redisKey = buildSessionKey(storeId, registerId);
   const creds = getStoreCredentials(storeId);
   const sessionTtlMs = Math.max(60, Number(process.env.SESSION_TTL_SECONDS || 1800)) * 1000;
-  const successDisplayMs = Math.max(10, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 120)) * 1000;
+  const successDisplayMs = Math.max(10, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 15)) * 1000;
 
   try {
     if (!global._posMemorySessions) global._posMemorySessions = new Map();

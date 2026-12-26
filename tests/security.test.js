@@ -384,3 +384,51 @@ test('Promotions API enforces auth, magic bytes, store filtering, toggle, and de
     headers: { 'X-Admin-Key': TEST_ENV.ADMIN_API_KEY }
   });
 });
+
+test('Re-syncing an order preserves original tran_id when reusing cached QR', async () => {
+  const first = await fetch(`${BASE_URL}/api/order`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Device-Token': TEST_ENV.DEVICE_TOKEN_POS_18
+    },
+    body: JSON.stringify({
+      store_id: 'pos_18',
+      reference: 'REUSE-TX-01',
+      amount_total: 12.5,
+      qr_amount: 12.5,
+      show_qr: true,
+      qr_string: '000201010212FAKEQRSTRING1234',
+      items: [{ name: 'Toner', qty: 1, price: 12.5 }]
+    })
+  });
+  assert.equal(first.status, 200);
+  const firstJson = await first.json();
+  assert.ok(firstJson.tran_id);
+
+  // Heartbeat / duplicate sync WITHOUT qr_string must reuse original tran_id
+  const second = await fetch(`${BASE_URL}/api/order`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Device-Token': TEST_ENV.DEVICE_TOKEN_POS_18
+    },
+    body: JSON.stringify({
+      store_id: 'pos_18',
+      reference: 'REUSE-TX-01',
+      amount_total: 12.5,
+      qr_amount: 12.5,
+      show_qr: true,
+      items: [{ name: 'Toner', qty: 1, price: 12.5 }]
+    })
+  });
+  assert.equal(second.status, 200);
+  const secondJson = await second.json();
+  assert.equal(secondJson.tran_id, firstJson.tran_id, 'Reused QR MUST keep original PayWay tran_id');
+
+  // Cleanup
+  await fetch(`${BASE_URL}/api/reset?store=pos_18`, {
+    method: 'POST',
+    headers: { 'X-Device-Token': TEST_ENV.DEVICE_TOKEN_POS_18 }
+  });
+});
