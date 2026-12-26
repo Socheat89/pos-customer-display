@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="km" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SK Cosmetic — Transaction Expired | ABA PayWay</title>
+  <link rel="stylesheet" href="./css/style.css?v=20261030_white_bg" />
+  <style>
+    #screen-expired {
+      display: flex !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+      position: fixed;
+      inset: 0;
+      background: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <!-- BACKGROUND SIMULATION OF POS ORDER -->
+  <section id="screen-pending">
+    <div class="panel-left">
+      <div class="brand-hero-wrapper">
+        <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="hero-brand-logo" />
+      </div>
+      <div class="panel-left-footer">
+        <span class="order-ref-chip">Order #UAT-EXP01</span>
+      </div>
+    </div>
+    <div class="panel-right">
+      <div class="right-content-wrapper">
+        <header class="receipt-header">
+          <h2>Order Summary</h2>
+        </header>
+        <div class="items-list-container">
+          <div class="item-row">
+            <div class="item-main-info">
+              <div class="item-name">Lip Balm</div>
+              <div class="item-sub-detail"><span class="item-qty-badge">1</span> × $ 1.00</div>
+            </div>
+            <div class="item-line-total">$ 1.00</div>
+          </div>
+        </div>
+        <div class="receipt-total-row">
+          <span class="receipt-total-label">Total</span>
+          <span class="receipt-total-value">$ 1.00</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LUXURY BOUTIQUE EXPIRED OVERLAY -->
+  <section id="screen-expired" aria-label="Transaction Expired">
+    <div class="boutique-modal-card" role="status">
+
+      <!-- Company Logo Header -->
+      <div class="card-brand-header">
+        <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="card-brand-logo" />
+      </div>
+
+      <!-- Rose / Coral Dual Ring Timeout Icon -->
+      <div class="status-icon-ring expired-ring" aria-hidden="true">
+        <svg class="status-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"></circle>
+          <polyline points="12 6 12 12 16 14"></polyline>
+        </svg>
+      </div>
+
+      <!-- Status Pill -->
+      <div class="status-pill-tag expired-tag">
+        <span style="width:6px;height:6px;border-radius:50%;background:#EF4444;display:inline-block;"></span>
+        <span>Session Timed Out</span>
+      </div>
+
+      <!-- Main Titles -->
+      <h2 class="card-main-title">កូដ QR ផុតកំណត់</h2>
+      <p class="card-sub-title" style="color:#DC2626;">Payment Window Expired</p>
+
+      <!-- Amount Box in Soft Coral/Porcelain -->
+      <div class="card-amount-box" style="background:#FFF8F8; border-color:#FED7D7;">
+        <span class="card-amount-label">ចំនួនទឹកប្រាក់ • Total Amount</span>
+        <div class="card-amount-val" style="color:#475569;">
+          $ 1.00 <span class="currency-label" style="color:#94A3B8;">USD</span>
+        </div>
+      </div>
+
+      <!-- Clean Metadata -->
+      <div class="card-meta-list">
+        <div class="card-meta-row">
+          <span class="meta-label">វិធីទូទាត់ (Method)</span>
+          <span class="meta-value" style="display:flex;align-items:center;gap:6px;">
+            <img src="./images/aba-pay-logo.svg" alt="ABA" style="height:14px;" />
+            <span>ABA KHQR</span>
+          </span>
+        </div>
+        <div class="card-meta-row">
+          <span class="meta-label">លេខប្រតិបត្តិការ (Tran ID)</span>
+          <span class="meta-value mono">UAT-EXP01-783997</span>
+        </div>
+        <div class="card-meta-row">
+          <span class="meta-label">ស្ថានភាព (Status)</span>
+          <span class="meta-value expired-status">EXPIRED (02)</span>
+        </div>
+      </div>
+
+      <!-- Polite Guidance -->
+      <p class="card-client-message">
+        រយៈពេលបង់ប្រាក់ 10 នាទីត្រូវបានផុតកំណត់។<br/>
+        សូមទាក់ទងអ្នកគិតលុយដើម្បីបង្កើតកូដ QR ថ្មី។
+      </p>
+
+      <!-- Countdown / Helper Pill -->
+      <div class="card-countdown-wrapper">
+        <span class="countdown-dot-pulse" style="background:#EF4444;"></span>
+        <span>Waiting for cashier refresh…</span>
+      </div>
+
+    </div>
+  </section>
+</div>
+</body>
+</html>

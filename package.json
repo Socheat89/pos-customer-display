@@ -1,7 +1,7 @@
 {
   "name": "pos-customer-display",
   "version": "1.0.0",
-  "description": "Odoo POS Customer-Facing Display with ABA KHQR payment integration, deployed on Vercel with Upstash Redis state management.",
+  "description": "Odoo POS Customer-Facing Display with ABA KHQR payment integration, running on Node.js/cPanel with Upstash Redis state management.",
   "license": "MIT",
   "private": true,
   "type": "module",

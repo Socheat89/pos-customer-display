@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Odoo POS Dynamic Store Extractor & Popup KHQR Sync
 // @namespace    http://tampermonkey.net/
-// @version      14.16
-// @description  Auto-detect POS Session/Store ID and Sync to Production Server (skcosmetic.com) with Popup KHQR on Payment
+// @version      15.00
+// @description  Auto-detect POS Store/Register ID and sync securely to SK Cosmetic Customer Display (Coolify / Docker) with Popup KHQR on Payment
 // @author       Doem Socheat
 // @match        *://skco-test-saas19-0917.odoo.com/*
 // @match        *://*.odoo.com/pos/*
@@ -10,47 +10,109 @@
 // @match        *://*/*pos*
 // @match        *://*/*point-of-sale*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
 // @grant        unsafeWindow
+// @connect      display.vvc.asia
+// @connect      staging-display.vvc.asia
+// @connect      display.skcosmetic.com
+// @connect      staging-display.skcosmetic.com
 // @connect      skcosmetic.com
-// @connect      pos-customer-display.vercel.app
+// @connect      localhost
 // @connect      *
 // @run-at       document-idle
 // ==/UserScript==
 
-(function() {
+(function () {
     'use strict';
 
-    // ── Configuration ──────────────────────────────────────────
-    const win         = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
-    const SERVER_BASE = 'https://skcosmetic.com';
-    const SERVER_API  = `${SERVER_BASE}/api/order`;
-    const VERCEL_BASE = SERVER_BASE;
-    const VERCEL_API  = SERVER_API;
+    // ── Configurable Connection Settings (stored locally in Tampermonkey — NO secrets in code) ──
+    const win = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+    const DEFAULT_SERVER_BASE = 'https://display.vvc.asia';
+    const SERVER_BASE = String(
+        (typeof GM_getValue === 'function' ? GM_getValue('sk_display_server_base', DEFAULT_SERVER_BASE) : DEFAULT_SERVER_BASE) || DEFAULT_SERVER_BASE
+    ).trim().replace(/\/+$/, '');
+    const REGISTER_ID = String(
+        (typeof GM_getValue === 'function' ? GM_getValue('sk_display_register_id', '') : '') || ''
+    ).trim();
+    const SERVER_API = `${SERVER_BASE}/api/order`;
 
-    console.log('%c🚀 [Customer Display Sync v14.16] ACTIVE', 'background:#0284c7;color:#fff;font-weight:bold;font-size:12px;padding:4px 8px;border-radius:4px;');
-    console.log('🔗 Server:', SERVER_BASE, '| POS URL:', window.location.href);
+    // Helper: attaches per-store device token from local Tampermonkey storage (never hardcoded)
+    function buildAuthHeaders(extra = {}) {
+        const token = String(
+            (typeof GM_getValue === 'function' ? GM_getValue('sk_display_device_token', '') : '') || ''
+        ).trim();
+        return token ? { ...extra, 'X-Device-Token': token } : { ...extra };
+    }
+
+    // Helper: append optional register_id query parameter
+    function buildResetUrl(storeId) {
+        const params = new URLSearchParams({ store: storeId });
+        if (REGISTER_ID) params.set('register', REGISTER_ID);
+        return `${SERVER_BASE}/api/reset?${params.toString()}`;
+    }
+
+    // Admin menu commands inside Tampermonkey extension icon
+    if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('Configure Customer Display URL', () => {
+            const next = prompt('Enter Customer Display Base URL (e.g. https://display.vvc.asia or https://staging-display.vvc.asia):', SERVER_BASE);
+            if (next !== null && next.trim()) {
+                GM_setValue('sk_display_server_base', next.trim().replace(/\/+$/, ''));
+                alert('Saved Server URL. Reload this POS tab to apply.');
+            }
+        });
+        GM_registerMenuCommand('Configure Optional Register ID', () => {
+            const next = prompt('Enter Register ID for multi-register stores (leave blank for single display):', REGISTER_ID);
+            if (next !== null) {
+                GM_setValue('sk_display_register_id', next.trim());
+                alert('Saved Register ID. Reload this POS tab to apply.');
+            }
+        });
+        GM_registerMenuCommand('Set Store Device Token (Local Only)', () => {
+            const next = prompt('Enter per-store DEVICE_TOKEN from Coolify (stored ONLY in this browser, never in script):', '');
+            if (next !== null) {
+                GM_setValue('sk_display_device_token', next.trim());
+                alert(next.trim() ? 'Device token saved locally.' : 'Device token cleared.');
+            }
+        });
+    }
+
+    console.log('%c[Customer Display Sync v15.00] ACTIVE', 'background:#0284c7;color:#fff;font-weight:bold;font-size:12px;padding:4px 8px;border-radius:4px;');
+    console.log('Server:', SERVER_BASE, '| Register:', REGISTER_ID || '(default)', '| POS URL:', window.location.href);
+
+    // ── Guard: Prevent running on Customer Display / API / Coolify Admin pages ──
+    const _hostname = window.location.hostname.toLowerCase();
+    const _pathname = window.location.pathname.toLowerCase();
+    const isDisplayOrAdminHost =
+        _hostname === 'display.vvc.asia' ||
+        _hostname === 'staging-display.vvc.asia' ||
+        _hostname === 'panel.vvc.asia' ||
+        _hostname === 'display.skcosmetic.com' ||
+        _hostname === 'staging-display.skcosmetic.com' ||
+        _hostname === 'panel.skcosmetic.com' ||
+        (_hostname === 'skcosmetic.com' && !_pathname.startsWith('/pos'));
+    const isApiPath = _pathname.startsWith('/api/') || _pathname.startsWith('/transactions') || _pathname.startsWith('/logs');
+    if (isDisplayOrAdminHost || isApiPath) {
+        console.log('%c[Customer Display Sync] Skipped — Display/API/Admin page, not a POS terminal.', 'color:#ef4444;font-weight:bold;');
+        return;
+    }
 
     // ── Persistent Cache across screen switches ────────────────
-    let lastKey         = '';
+    let lastKey = '';
     let lastScreenState = '';
-    let cachedItems     = [];
-    let cachedTotal     = 0;
-    let cachedRef       = '';
-    let heartbeatTick   = 0;
+    let cachedItems = [];
+    let cachedTotal = 0;
+    let cachedRef = '';
+    let heartbeatTick = 0;
 
     /**
-     * បង្ហាញ Badge សញ្ញាសម្គាល់ស្ថានភាពនៅលើអេក្រង់ POS
+     * Badge សញ្ញាសម្គាល់ស្ថានភាពត្រូវបានដកចេញ (Clean POS Interface)
      */
     function updateStatusBadge(text, color = '#22c55e') {
-        let badge = document.getElementById('pos-sync-status-badge');
-        if (!badge && document.body) {
-            badge = document.createElement('div');
-            badge.id = 'pos-sync-status-badge';
-            badge.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:9999999;background:rgba(15,23,42,0.9);color:#fff;padding:6px 14px;border-radius:20px;font-size:12px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,0.3);display:flex;align-items:center;gap:7px;pointer-events:none;transition:all 0.3s;font-weight:500;';
-            document.body.appendChild(badge);
-        }
+        const badge = document.getElementById('pos-sync-status-badge');
         if (badge) {
-            badge.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;background:${color};display:inline-block;box-shadow:0 0 8px ${color};"></span><span>${text}</span>`;
+            badge.remove();
         }
     }
 
@@ -60,12 +122,12 @@
     function isValidPos(p) {
         if (!p) return false;
         return typeof p.get_order === 'function' ||
-               typeof p.getOrder === 'function' ||
-               p.selectedOrder !== undefined ||
-               p.currentOrder !== undefined ||
-               p.config !== undefined ||
-               p.data !== undefined ||
-               p.models !== undefined;
+            typeof p.getOrder === 'function' ||
+            p.selectedOrder !== undefined ||
+            p.currentOrder !== undefined ||
+            p.config !== undefined ||
+            p.data !== undefined ||
+            p.models !== undefined;
     }
 
     /**
@@ -87,7 +149,7 @@
             if (win.odoo?.__DEBUG__?.services?.pos && isValidPos(win.odoo.__DEBUG__.services.pos)) {
                 return win.odoo.__DEBUG__.services.pos;
             }
-        } catch (_) {}
+        } catch (_) { }
 
         // 3. Scan DOM elements for OWL Component instance
         const candidateSelectors = [
@@ -107,7 +169,7 @@
                     const p = comp?.pos || comp?.env?.services?.pos || comp?.env?.pos;
                     if (isValidPos(p)) return p;
                 }
-            } catch (_) {}
+            } catch (_) { }
 
             try {
                 if (el.__owl__?.component) {
@@ -115,7 +177,7 @@
                     const p = comp?.pos || comp?.env?.services?.pos || comp?.env?.pos;
                     if (isValidPos(p)) return p;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
         return null;
     }
@@ -125,17 +187,27 @@
      */
     function getStoreId() {
         const pos = getOdooPos();
-        if (pos && pos.config && pos.config.id) {
-            return 'pos_' + pos.config.id;
+        if (pos && pos.config) {
+            if (pos.config.id) return 'pos_' + pos.config.id;
+            const cfgName = (pos.config.name || '').toLowerCase();
+            if (cfgName.includes('ks2')) return 'pos_18';
+            if (cfgName.includes('nr3')) return 'pos_1';
+            if (cfgName.includes('ckd')) return 'sk_ckd';
         }
 
         const urlMatch = window.location.pathname.match(/\/pos\/(?:ui|web)?\/?(\d+)/i) ||
-                         window.location.href.match(/pos[-_]?session[-_]?(\d+)/i) ||
-                         window.location.href.match(/point-of-sale-(\d+)/i) ||
-                         window.location.href.match(/[?&#]config_id=(\d+)/i);
+            window.location.href.match(/pos[-_]?session[-_]?(\d+)/i) ||
+            window.location.href.match(/point-of-sale-(\d+)/i) ||
+            window.location.href.match(/[?&#]config_id=(\d+)/i);
         if (urlMatch) {
             return 'pos_' + urlMatch[1];
         }
+
+        // Search text in header/title for branch indicators (KS2 or NR3)
+        const headerText = (document.title + ' ' + (document.querySelector('.pos-topheader, header, .pos-branding')?.innerText || '')).toLowerCase();
+        if (headerText.includes('ks2')) return 'pos_18';
+        if (headerText.includes('nr3')) return 'pos_1';
+        if (headerText.includes('ckd')) return 'sk_ckd';
 
         const headerElements = document.querySelectorAll('.pos-topheader *, button, header div, .pos-branding *, .pos-rightheader *');
         for (let el of headerElements) {
@@ -150,15 +222,15 @@
 
     /**
      * ត្រួតពិនិត្យថា Cashier ស្ថិតលើផ្ទាំង Payment ឬអត់
-     * Odoo 17/18 OWL — check ProductScreen first, then payment indicators only
      */
     function isPaymentScreenActive() {
-        // !! PRIORITY 0: បើក័សែ ProductScreen DOM ស្ក័នវិលត្កែន មានន័យថានៅលើ Payment Screen
-        //    ត្រួតពិនិត្យចុចនេះមុនពេលែរបស់ ប្រាកត្តបញ័ះយរត្នត័សែកៅលើថា២
-        const prodScreen = document.querySelector(
-            '.product-screen, [class*="product-screen"], .products-widget'
-        );
-        if (prodScreen && prodScreen.offsetParent !== null) return false;
+        // 0. Odoo 17/18 URL Router Check (/pos/ui/<id>/payment/<uuid>) - លឿន និងត្រឹមត្រូវ 100%
+        try {
+            const loc = (window.location.href || '').toLowerCase();
+            if (loc.includes('/payment') || loc.includes('#payment')) {
+                return true;
+            }
+        } catch (_) { }
 
         // 1. Odoo POS JS Model (most accurate)
         try {
@@ -166,56 +238,56 @@
             if (pos) {
                 const screen = pos.mainScreen?.component?.name || pos.mainScreen?.name;
                 if (screen === 'PaymentScreen') return true;
-                if (screen === 'ProductScreen') return false;
+                if (screen === 'ReceiptScreen') return false;
 
-                const currentOrder = pos.get_order?.();
+                const currentOrder = pos.get_order?.() || pos.selectedOrder;
                 if (currentOrder) {
                     const screenData = currentOrder.get_screen_data?.() || currentOrder.screen_data;
                     if (screenData?.name === 'PaymentScreen') return true;
-                    if (screenData?.name === 'ProductScreen') return false;
+                    if (screenData?.name === 'ReceiptScreen') return false;
+
+                    // ប្រសិនបើ Order មាន Payment Lines ហើយមិនទាន់ Finalized គឺកំពុងទូទាត់លើ PaymentScreen!
+                    const paymentLines = currentOrder.get_paymentlines?.() || currentOrder.payment_lines || currentOrder.paymentlines || currentOrder.payment_ids || [];
+                    if (paymentLines.length > 0 && !currentOrder.finalized) {
+                        return true;
+                    }
                 }
             }
-        } catch (_) {}
+        } catch (_) { }
 
-        // 2. Odoo 17 OWL — payment screen container selectors
+        // 2. Odoo OWL Payment Screen container selectors (ពិនិត្យផ្ទាល់លើ DOM)
         const owlPaySelectors = [
             '.payment-screen',
             '.screen.payment',
             '[class*="payment-screen"]',
             '[class*="PaymentScreen"]',
             '.pos-payment',
-            '.payment-method-list',
+            '.paymentlines',
+            '.payment-lines',
+            '.paymentlines-container',
+            '.paymentmethods',
             '.payment-methods-list',
+            '.payment-method-list'
         ];
         for (const sel of owlPaySelectors) {
             const el = document.querySelector(sel);
-            if (el && el.offsetParent !== null) return true;
+            if (el && (el.offsetParent !== null || el.clientHeight > 0 || getComputedStyle(el).display !== 'none')) return true;
         }
 
-        // 3. Payment lines (paymentlines container visible)
-        const payLines = document.querySelector(
-            '.paymentlines, .payment-lines, .paymentlines-container, .paymentmethods'
-        );
-        if (payLines && payLines.offsetParent !== null) return true;
-
-        // 4. Validate button visible (ONLY appears on Payment Screen, not Product Screen)
-        const validateBtn = document.querySelector(
-            'button.validate, .button.validate, button.validation'
-        );
-        if (validateBtn && validateBtn.offsetParent !== null) return true;
-
-        // 5. ABA KHQR or payment method buttons visible
-        //    NOTE: only scan for method names, NOT 'payment' or 'payment' button on product screen
-        const allButtons = document.querySelectorAll('button, .button, [role="button"]');
-        for (const btn of allButtons) {
-            if (btn.offsetParent === null) continue;
-            const txt = (btn.innerText || btn.textContent || '').toLowerCase().trim();
-            // Only match payment METHOD names (unique to payment screen)
-            if (txt === 'aba khqr' || txt.includes('khqr') ||
-                txt === 'cash' || txt === 'bank transfer') {
-                return true;
-            }
+        // 3. Validate button visible (មានតែលើ Payment Screen ប៉ុណ្ណោះ មិនមានលើ ProductScreen ទេ)
+        const validateBtn = document.querySelector('button.validate, .button.validate, button.validation, [class*="validate"]');
+        if (validateBtn) {
+            const vTxt = (validateBtn.innerText || validateBtn.textContent || '').toLowerCase();
+            if (vTxt.includes('validate') || vTxt === '') return true;
         }
+
+        // 4. Payment method buttons visible (ABA KS2, Cash, etc.)
+        const payMethodBtn = document.querySelector('.paymentmethod, .payment-method, .paymentmethods .button');
+        if (payMethodBtn) return true;
+
+        // 5. បើគ្មាន Payment indicator ខាងលើទេ ទើបពិនិត្យ ProductScreen
+        const prodScreen = document.querySelector('.product-screen, [class*="product-screen"]');
+        if (prodScreen && (prodScreen.offsetParent !== null || prodScreen.clientHeight > 0)) return false;
 
         return false;
     }
@@ -224,6 +296,7 @@
      * ត្រួតពិនិត្យថា Cashier ស្ថិតលើផ្ទាំង Receipt (ទូទាត់រួចរាល់) ឬអត់
      */
     function isReceiptScreenActive() {
+        if ((window.location.href || '').toLowerCase().includes('/payment')) return false;
         // បើផ្ទាំង ProductScreen ឬ PaymentScreen កំពុងបង្ហាញ មានន័យថាមិនមែន ReceiptScreen ទេ!
         const prodScreen = document.querySelector(
             '.product-screen, [class*="product-screen"], .products-widget'
@@ -249,7 +322,7 @@
                     if (screenData?.name === 'ProductScreen' || screenData?.name === 'PaymentScreen') return false;
                 }
             }
-        } catch (_) {}
+        } catch (_) { }
 
         return Boolean(document.querySelector(
             '.receipt-screen, [class*="ReceiptScreen"], .pos-receipt-container, .pos-receipt, .receipt-content'
@@ -268,7 +341,7 @@
                     const total = order.get_total_with_tax?.() ?? order.get_total?.() ?? order.getTotalWithTax?.() ?? order.getTotal?.() ?? order.amount_total ?? order.total;
                     if (typeof total === 'number' && total > 0) return total;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
 
         // ២. ស្វែងរក Total Element ក្នុង Odoo POS (Product Screen & Payment Screen)
@@ -313,10 +386,10 @@
             method: 'GET',
             url: url,
             responseType: 'blob',
-            onload: function(res) {
+            onload: function (res) {
                 if (res.response) {
                     const reader = new FileReader();
-                    reader.onloadend = function() {
+                    reader.onloadend = function () {
                         if (reader.result && callback) {
                             callback(reader.result);
                         }
@@ -364,7 +437,7 @@
     function findProductImage(productId, productName, qty) {
         const cleanName = cleanProductName(productName, qty);
         const lowerName = cleanName.toLowerCase();
-        const cacheKey  = `${productId || ''}__${lowerName}`;
+        const cacheKey = `${productId || ''}__${lowerName}`;
         if (imageCache[cacheKey]) return imageCache[cacheKey];
 
         if (productId && imageCache[`id:${productId}`]) {
@@ -381,8 +454,8 @@
                 // By numeric or string productId
                 if (productId && (typeof productId === 'number' || typeof productId === 'string')) {
                     const prod = (pos.db?.get_product_by_id?.(productId)) ||
-                                 (pos.db?.product_by_id?.[productId]) ||
-                                 (pos.models?.['product.product']?.get?.(productId));
+                        (pos.db?.product_by_id?.[productId]) ||
+                        (pos.models?.['product.product']?.get?.(productId));
                     const imgData = prod?.image_128 || prod?.image_256 || prod?.image_512;
                     if (imgData && imgData.length > 30) {
                         const src = imgData.startsWith('data:') ? imgData : `data:image/png;base64,${imgData}`;
@@ -395,8 +468,8 @@
                 // By productName search in pos.models or pos.db
                 if (lowerName && lowerName !== 'item') {
                     const allProds = pos.models?.['product.product']?.getAll?.() ||
-                                     pos.models?.['product.product']?.records ||
-                                     (pos.db?.product_by_id ? Object.values(pos.db.product_by_id) : []);
+                        pos.models?.['product.product']?.records ||
+                        (pos.db?.product_by_id ? Object.values(pos.db.product_by_id) : []);
                     for (const p of allProds) {
                         const pName = (p.display_name || p.name || '').toLowerCase();
                         if (pName && (pName === lowerName || pName.includes(lowerName) || lowerName.includes(pName))) {
@@ -416,7 +489,7 @@
                     }
                 }
             }
-        } catch (_) {}
+        } catch (_) { }
 
         // 2. Scan Catalog Cards in DOM
         const cards = document.querySelectorAll('.product, .product-card, article.product, [data-product-id]');
@@ -483,7 +556,7 @@
         // ១. ស្វែងរក Product Record និង Product ID
         let prod = null;
         if (typeof l?.get_product === 'function') {
-            try { prod = l.get_product(); } catch (_) {}
+            try { prod = l.get_product(); } catch (_) { }
         }
         if (!prod && typeof l?.product === 'object' && l?.product !== null) {
             prod = l.product;
@@ -512,23 +585,23 @@
         if (prodId && pos) {
             try {
                 const dbProd = (pos.db?.get_product_by_id?.(prodId)) ||
-                               (pos.db?.product_by_id?.[prodId]) ||
-                               (pos.models?.['product.product']?.get?.(prodId));
+                    (pos.db?.product_by_id?.[prodId]) ||
+                    (pos.models?.['product.product']?.get?.(prodId));
                 if (dbProd) {
                     if (!prod) prod = dbProd;
                     else prod = Object.assign({}, dbProd, prod);
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
 
         // ២. ស្រង់ឈ្មោះទំនិញ (Product Name)
         let name = '';
         if (typeof l?.get_full_product_name === 'function') {
-            try { name = l.get_full_product_name(); } catch (_) {}
+            try { name = l.get_full_product_name(); } catch (_) { }
         }
         if (!name && typeof l?.full_product_name === 'string') name = l.full_product_name;
         if (!name && typeof l?.get_product_name === 'function') {
-            try { name = l.get_product_name(); } catch (_) {}
+            try { name = l.get_product_name(); } catch (_) { }
         }
         if (!name && l?.product_name) name = l.product_name;
         if (!name && prod?.display_name) name = prod.display_name;
@@ -558,7 +631,7 @@
         // ៣. ស្រង់ចំនួន (Quantity)
         let qty = 0;
         if (typeof l?.get_quantity === 'function') {
-            try { qty = l.get_quantity(); } catch (_) {}
+            try { qty = l.get_quantity(); } catch (_) { }
         }
         if (!qty && l?.quantity !== undefined) qty = Number(l.quantity);
         if (!qty && l?.qty !== undefined) qty = Number(l.qty);
@@ -581,19 +654,19 @@
         let lineTotal = 0;
 
         if (typeof l?.get_unit_display_price === 'function') {
-            try { price = l.get_unit_display_price(); } catch (_) {}
+            try { price = l.get_unit_display_price(); } catch (_) { }
         }
         if (!price && typeof l?.get_unit_price === 'function') {
-            try { price = l.get_unit_price(); } catch (_) {}
+            try { price = l.get_unit_price(); } catch (_) { }
         }
         if (!price && typeof l?.get_display_price === 'function') {
-            try { lineTotal = l.get_display_price(); } catch (_) {}
+            try { lineTotal = l.get_display_price(); } catch (_) { }
         }
         if (!lineTotal && typeof l?.get_price_with_tax === 'function') {
-            try { lineTotal = l.get_price_with_tax(); } catch (_) {}
+            try { lineTotal = l.get_price_with_tax(); } catch (_) { }
         }
         if (!lineTotal && typeof l?.get_price_without_tax === 'function') {
-            try { lineTotal = l.get_price_without_tax(); } catch (_) {}
+            try { lineTotal = l.get_price_without_tax(); } catch (_) { }
         }
 
         // Odoo 17/18 fields (price_unit, price_subtotal_incl)
@@ -707,7 +780,7 @@
                 try {
                     const comp = el.__owl__?.component;
                     compLine = comp?.props?.line || comp?.line || null;
-                } catch (_) {}
+                } catch (_) { }
                 return extractLineDetails(compLine, el, pos, idx);
             });
         }
@@ -716,12 +789,12 @@
     }
 
     /**
-     * ត្រួតពិនិត្យ និង Sync ទិន្នន័យពី Odoo POS ទៅ Vercel
+     * ត្រួតពិនិត្យ និង Sync ទិន្នន័យពី Odoo POS ទៅ Production Server
      */
     function checkPOS() {
         try {
-            const STORE_ID  = getStoreId();
-            const RESET_API = `${VERCEL_BASE}/api/reset?store=${STORE_ID}`;
+            const STORE_ID = getStoreId();
+            const RESET_API = buildResetUrl(STORE_ID);
 
             const pos = getOdooPos();
 
@@ -740,17 +813,17 @@
                     // Fallback: screen_data on current order
                     if (!screenName) {
                         const ord = pos.get_order?.();
-                        const sd  = ord?.get_screen_data?.() ?? ord?.screen_data;
+                        const sd = ord?.get_screen_data?.() ?? ord?.screen_data;
                         if (sd?.name) screenName = sd.name;
                     }
                 }
-            } catch (_) {}
+            } catch (_) { }
 
             // ──────────────────────────────────────────────────────────
             // B. DOM fallback flags (ប្រើបន្ថែម មិនលើកឡើង)
             // ──────────────────────────────────────────────────────────
-            const domHasReceipt  = Boolean(document.querySelector('.receipt-screen, .pos-receipt-container'));
-            const domHasPayment  = Boolean(document.querySelector(
+            const domHasReceipt = Boolean(document.querySelector('.receipt-screen, .pos-receipt-container'));
+            const domHasPayment = Boolean(document.querySelector(
                 '.payment-screen, .paymentlines, .paymentmethods, .payment-methods'
             ));
             // Validate button exists AND a payment method button exists (narrow check)
@@ -774,277 +847,594 @@
                 console.log(`[POS Sync] store=${STORE_ID} screen="${effectiveScreen}" isPayment=${isPayment} isReceipt=${isReceipt}`);
             }
 
-        // ──────────────────────────────────────────────────────────
-        // D. ស្រង់ Currency ពី Odoo POS
-        // ──────────────────────────────────────────────────────────
-        let currency = 'USD';
-        try {
-            if (pos) {
-                currency = pos.currency?.name || pos.company_currency?.name || (pos.currency_id === 143 ? 'KHR' : 'USD');
-            }
-        } catch (_) {}
+            // ──────────────────────────────────────────────────────────
+            // D. ស្រង់ Currency ពី Odoo POS
+            // ──────────────────────────────────────────────────────────
+            let currency = 'USD';
+            try {
+                if (pos) {
+                    currency = pos.currency?.name || pos.company_currency?.name || (pos.currency_id === 143 ? 'KHR' : 'USD');
+                }
+            } catch (_) { }
 
-        // ──────────────────────────────────────────────────────────
-        // ស្រង់ Order Reference / Tab ID (ឧ. 68002, 68003, POS-xxx)
-        // ──────────────────────────────────────────────────────────
-        function extractOrderRef(posObj) {
-            if (posObj) {
+            // ──────────────────────────────────────────────────────────
+            // ស្រង់ Order Reference / Tab ID (ឧ. 68002, 68003, POS-xxx)
+            // ──────────────────────────────────────────────────────────
+            function extractOrderRef(posObj) {
+                // 1. Odoo 17/18 URL Router UUID check (/pos/ui/<id>/payment/<uuid>)
                 try {
-                    const ord = posObj.get_order?.() || posObj.selectedOrder;
-                    if (ord) {
-                        const candidates = [
-                            ord.tracking_number,
-                            ord.sequence_number,
-                            ord.get_name?.(),
-                            ord.name,
-                            ord.pos_reference,
-                            ord.uid
-                        ];
-                        for (const c of candidates) {
-                            if (c) {
-                                const s = String(c).trim();
-                                if (s && s !== '/' && s !== '-' && s !== 'false' && s !== 'undefined' && s.toLowerCase() !== 'order') {
-                                    return s;
+                    const path = window.location.pathname || '';
+                    const uuidMatch = path.match(/\/(?:payment|order|receipt)\/([a-f0-9-]{8,})/i) ||
+                                      path.match(/\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})/i);
+                    if (uuidMatch && uuidMatch[1]) {
+                        const clean = uuidMatch[1].replace(/[^a-zA-Z0-9]/g, '');
+                        if (clean.length >= 6) {
+                            return 'POS-' + clean.slice(0, 8);
+                        }
+                    }
+                } catch (_) { }
+
+                if (posObj) {
+                    try {
+                        const ord = posObj.get_order?.() || posObj.selectedOrder;
+                        if (ord) {
+                            const candidates = [
+                                ord.tracking_number,
+                                ord.sequence_number,
+                                ord.get_name?.(),
+                                ord.name,
+                                ord.pos_reference,
+                                ord.uid
+                            ];
+                            for (const c of candidates) {
+                                if (c) {
+                                    const s = String(c).trim();
+                                    if (s && s !== '/' && s !== '-' && s !== 'false' && s !== 'undefined' && s.toLowerCase() !== 'order' && s.toLowerCase() !== 'payment') {
+                                        return s;
+                                    }
                                 }
                             }
                         }
+                    } catch (_) { }
+                }
+                // 2. ស្រង់ពី DOM Tab Bar ខាងលើ (ឧ. Tab "120003", "68003", "68002")
+                const activeTab = document.querySelector(
+                    '.order-button.selected, .select-order.selected, .order-selector .selected, .ticket-button.active, .ticket-button.highlight, .pos-rightheader .order-button'
+                );
+                if (activeTab) {
+                    const txt = (activeTab.innerText || activeTab.textContent || '').trim();
+                    if (txt && !txt.includes('+') && !txt.toLowerCase().includes('order') && txt !== '/' && txt !== '-') {
+                        return txt;
                     }
-                } catch (_) {}
-            }
-            // ស្រង់ពី DOM Tab Bar ខាងលើ (ឧ. Tab "68003", "68002")
-            const activeTab = document.querySelector(
-                '.order-button.selected, .select-order.selected, .order-selector .selected, .ticket-button.active, .ticket-button.highlight, .pos-rightheader .order-button'
-            );
-            if (activeTab) {
-                const txt = (activeTab.innerText || activeTab.textContent || '').trim();
-                if (txt && !txt.includes('+') && !txt.toLowerCase().includes('order') && txt !== '/' && txt !== '-') {
-                    return txt;
                 }
-            }
-            return '';
-        }
-
-        // ──────────────────────────────────────────────────────────
-        // បាញ់ SUCCESS ទៅ Vercel ពេល Payment រួចរាល់
-        // ──────────────────────────────────────────────────────────
-        function sendPaymentSuccess(ref, totalVal, itemsList, curr) {
-            if (lastKey === 'SUCCESS_SENT') return;
-            lastKey = 'SUCCESS_SENT';
-            console.log(`🎉 [POS Sync] Payment SUCCESS for ${ref || 'ORDER'} ($${totalVal}) → syncing to Customer Display`);
-
-            GM_xmlhttpRequest({
-                method: 'POST',
-                url: VERCEL_API,
-                headers: { 'Content-Type': 'application/json' },
-                data: JSON.stringify({
-                    store_id:     STORE_ID,
-                    name:         ref || 'POS-ORDER',
-                    reference:    ref || 'POS-ORDER',
-                    amount_total: Number(totalVal) || 0,
-                    currency:     curr || 'USD',
-                    items:        Array.isArray(itemsList) ? itemsList : [],
-                    show_qr:      false,
-                    status:       'SUCCESS'
-                }),
-                onload: function(res) {
-                    console.log('✅ [POS Sync] SUCCESS sent successfully (HTTP ' + res.status + ')');
-                },
-                onerror: function(err) {
-                    console.error('❌ [POS Sync] Failed to send SUCCESS:', err);
+                const tabButtons = document.querySelectorAll('.pos-topheader button, .pos-rightheader button, .navbar button, header button, .pos-top-left button');
+                for (const btn of tabButtons) {
+                    const txt = (btn.innerText || btn.textContent || '').trim();
+                    if (/^\d{4,}$/.test(txt)) {
+                        return txt;
+                    }
                 }
-            });
-
-            // សម្អាត Cache ចោលទាំងអស់ដើម្បីកុំឱ្យ Order ចាស់មកវិញ
-            cachedItems = [];
-            cachedTotal = 0;
-            cachedRef   = '';
-        }
-
-        // ──────────────────────────────────────────────────────────
-        // E. ពិនិត្យថា Order ស្ថិតលើ ReceiptScreen (ទូទាត់រួច)
-        // ──────────────────────────────────────────────────────────
-        const currentOrder = pos?.get_order?.();
-        const isFinalized = Boolean(currentOrder?.finalized);
-        if (isReceipt || isFinalized) {
-            cachedItems = [];
-            cachedTotal = 0;
-            cachedRef   = '';
-            if (lastKey !== 'RESET_IDLE') {
-                lastKey = 'RESET_IDLE';
-                console.log('[POS Sync] ReceiptScreen / Order finalized active → resetting display to IDLE');
-                GM_xmlhttpRequest({ method: 'POST', url: RESET_API });
+                return '';
             }
-            return;
-        }
 
-        // ──────────────────────────────────────────────────────────
-        // F. ស្រង់ Items, Total & Order Ref
-        // ──────────────────────────────────────────────────────────
-        let total = extractTotal(pos);
-        let items = extractItems(pos);
-        const currentRef = extractOrderRef(pos);
+            // ──────────────────────────────────────────────────────────
+            // បាញ់ SUCCESS ទៅ Server ពេល Payment រួចរាល់
+            // ──────────────────────────────────────────────────────────
+            function sendPaymentSuccess(ref, totalVal, itemsList, curr) {
+                if (lastKey === 'SUCCESS_SENT') return;
+                lastKey = 'SUCCESS_SENT';
+                console.log(`🎉 [POS Sync] Payment SUCCESS for ${ref || 'ORDER'} ($${totalVal}) → syncing to Customer Display`);
 
-        // ប្រសិនបើដូរ Order Tab (ឧ. ពី 68003 ទៅ 68004) -> សម្អាត Cache ចាស់ចោលភ្លាម
-        if (currentRef && cachedRef && currentRef !== cachedRef) {
-            console.log(`[POS Sync] New order detected: ${currentRef} (was ${cachedRef}) -> clearing cache`);
-            cachedItems = [];
-            cachedTotal = 0;
-            cachedRef   = currentRef;
-            lastKey     = '';
-        }
-        if (currentRef) cachedRef = currentRef;
-
-        // ──────────────────────────────────────────────────────────
-        // G. Cart Empty handling (ផ្ទាំង Register / ProductScreen)
-        // ──────────────────────────────────────────────────────────
-        if (!isPayment && items.length === 0) {
-            // Cart ទទេលើ ProductScreen (ឧ. Order ថ្មី 68004 ឬ Cancelled)
-            cachedItems = [];
-            cachedTotal = 0;
-            total       = 0;
-
-            if (lastKey !== 'RESET_IDLE') {
-                lastKey = 'RESET_IDLE';
-                console.log('[POS Sync] ProductScreen cart is empty → calling RESET to IDLE');
                 GM_xmlhttpRequest({
                     method: 'POST',
-                    url: RESET_API,
-                    onload: function() {
-                        console.log('✅ [POS Sync] Display reset to Welcome screen (IDLE)');
+                    url: SERVER_API,
+                    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+                    data: JSON.stringify({
+                        store_id: STORE_ID,
+                        register_id: REGISTER_ID || undefined,
+                        name: ref || 'POS-ORDER',
+                        reference: ref || 'POS-ORDER',
+                        amount_total: Number(totalVal) || 0,
+                        currency: curr || 'USD',
+                        items: Array.isArray(itemsList) ? itemsList : [],
+                        show_qr: false,
+                        status: 'SUCCESS'
+                    }),
+                    onload: function (res) {
+                        console.log('✅ [POS Sync] SUCCESS sent successfully (HTTP ' + res.status + ')');
+                    },
+                    onerror: function (err) {
+                        console.error('❌ [POS Sync] Failed to send SUCCESS:', err);
+                    }
+                });
+
+                // សម្អាត Cache ចោលទាំងអស់ដើម្បីកុំឱ្យ Order ចាស់មកវិញ
+                cachedItems = [];
+                cachedTotal = 0;
+                cachedRef = '';
+            }
+
+            // ──────────────────────────────────────────────────────────
+            // E. ពិនិត្យថា Order ស្ថិតលើ ReceiptScreen (ទូទាត់រួច)
+            // ──────────────────────────────────────────────────────────
+            const currentOrder = pos?.get_order?.();
+            const isFinalized = Boolean(currentOrder?.finalized);
+            if (isReceipt || isFinalized) {
+                // 🔒 បើកំពុងរង់ចាំ QR Payment (ABA/KHQR) មិនត្រូវ reset display ទេ!
+                // ទុកឱ្យ Customer display នៅតែបង្ហាញ QR → រង់ចាំ PayWay callback
+                if (waitingForQRPayment) {
+                    console.log('[POS Sync] ReceiptScreen active BUT still waiting for QR payment → NOT resetting display');
+                    updateStatusBadge(`⏳ Waiting for QR scan...`, '#eab308');
+                    return;
+                }
+
+                cachedItems = [];
+                cachedTotal = 0;
+                cachedRef = '';
+                if (lastKey !== 'RESET_IDLE') {
+                    lastKey = 'RESET_IDLE';
+                    console.log('[POS Sync] ReceiptScreen / Order finalized active → resetting display to IDLE');
+                    GM_xmlhttpRequest({ method: 'POST', url: RESET_API, headers: buildAuthHeaders() });
+                }
+                return;
+            }
+
+            // ──────────────────────────────────────────────────────────
+            // F. ស្រង់ Items, Total & Order Ref
+            // ──────────────────────────────────────────────────────────
+            let total = extractTotal(pos);
+            let items = extractItems(pos);
+            const currentRef = extractOrderRef(pos);
+
+            // ប្រសិនបើដូរ Order Tab (ឧ. ពី 68003 ទៅ 68004) -> សម្អាត Cache ចាស់ចោលភ្លាម
+            if (currentRef && cachedRef && currentRef !== cachedRef) {
+                console.log(`[POS Sync] New order detected: ${currentRef} (was ${cachedRef}) -> clearing cache`);
+                waitingForQRPayment = false;
+                cachedItems = [];
+                cachedTotal = 0;
+                cachedRef = currentRef;
+                lastKey = '';
+            }
+            if (currentRef) cachedRef = currentRef;
+
+            // ──────────────────────────────────────────────────────────
+            // G. Cart Empty handling (ផ្ទាំង Register / ProductScreen)
+            // ──────────────────────────────────────────────────────────
+            if (!isPayment && items.length === 0) {
+                // Cart ទទេលើ ProductScreen (ឧ. Order ថ្មី 68004 ឬ Cancelled)
+                waitingForQRPayment = false;
+                cachedItems = [];
+                cachedTotal = 0;
+                total = 0;
+
+                if (lastKey !== 'RESET_IDLE') {
+                    lastKey = 'RESET_IDLE';
+                    console.log('[POS Sync] ProductScreen cart is empty → calling RESET to IDLE');
+                    GM_xmlhttpRequest({
+                        method: 'POST',
+                        url: RESET_API,
+                        headers: buildAuthHeaders(),
+                        onload: function () {
+                            console.log('✅ [POS Sync] Display reset to Welcome screen (IDLE)');
+                        }
+                    });
+                }
+                return;
+            }
+
+            // ប្រសិនបើនៅលើ PaymentScreen តែ Odoo លាក់ lines ក្នុង DOM -> ប្រើ Cache
+            if (isPayment && items.length === 0) {
+                if (cachedItems.length > 0) {
+                    items = cachedItems;
+                    if (total === 0) total = cachedTotal;
+                } else {
+                    return;
+                }
+            }
+
+            if (items.length > 0) {
+                cachedItems = items;
+            }
+
+            const itemsSum = items.reduce((sum, i) => sum + (Number(i.line_total) || (Number(i.price) * Number(i.qty))), 0);
+            if (itemsSum > 0 && (total === 0 || Math.abs(total - itemsSum) > 0.01)) {
+                total = Math.round(itemsSum * 100) / 100;
+            }
+            if (total > 0) cachedTotal = total;
+
+            // បើគ្មានទំនិញទាំងស្រុង ត្រូវ Reset ត្រឡប់ទៅ IDLE ភ្លាម
+            if (items.length === 0 || total === 0) {
+                cachedItems = [];
+                cachedTotal = 0;
+                if (lastKey !== 'RESET_IDLE') {
+                    lastKey = 'RESET_IDLE';
+                    console.log('🔄 [POS Sync] No items or total 0 → calling RESET');
+                    updateStatusBadge(`POS: ${STORE_ID} (Idle)`, '#94a3b8');
+                    GM_xmlhttpRequest({ method: 'POST', url: RESET_API, headers: buildAuthHeaders() });
+                }
+                return;
+            }
+
+            // ──────────────────────────────────────────────────────────
+            // H. ស្រង់ Payment Methods & ចំនួនទឹកប្រាក់ QR (Split Payment Support)
+            // ──────────────────────────────────────────────────────────
+            const paymentInfo = isPayment ? extractPaymentInfo(pos, total) : { hasQRPayment: false, qrAmount: 0, totalPaid: 0, lines: [] };
+            // បង្ហាញ QR លុះត្រាតែ Cashier ស្ថិតលើ PaymentScreen ហើយបានជ្រើសរើស ABA/KHQR Payment Method ជាមួយចំនួនទឹកប្រាក់ > 0
+            const showQR = isPayment && paymentInfo.hasQRPayment && paymentInfo.qrAmount > 0;
+            const qrAmount = showQR ? paymentInfo.qrAmount : 0;
+
+            if (!cachedRef && currentRef && currentRef !== '/' && currentRef !== '-') {
+                cachedRef = currentRef;
+            }
+            if (!cachedRef) {
+                cachedRef = 'POS-' + Math.floor(1000 + Math.random() * 9000);
+            }
+            const orderRef = currentRef || cachedRef;
+            const itemsKey = items.map(i => `${i.name}_${i.qty}_${i.price}_${i.image ? '1' : '0'}`).join('|');
+            const key = `${STORE_ID}|${total}|${qrAmount}|${showQR}|${itemsKey}|${orderRef}|${currency}`;
+
+            if (total > 0 && key !== lastKey) {
+                lastKey = key;
+
+                const payload = {
+                    store_id: STORE_ID,
+                    register_id: REGISTER_ID || undefined,
+                    name: orderRef,
+                    reference: orderRef,
+                    amount_total: total,
+                    qr_amount: qrAmount,
+                    currency: currency,
+                    items: items,
+                    show_qr: showQR,
+                    status: 'ACTIVE'
+                };
+
+                console.log(`⚡ [POS Sync] store=${STORE_ID} showQR=${showQR} total=$${total} qrAmount=$${qrAmount} items=${items.length} curr=${currency} ref=${orderRef}`);
+                updateStatusBadge(`Syncing $${total.toFixed(2)}${showQR ? ` (QR: $${qrAmount.toFixed(2)})` : ''}...`, '#eab308');
+
+                GM_xmlhttpRequest({
+                    method: 'POST',
+                    url: SERVER_API,
+                    headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+                    data: JSON.stringify(payload),
+                    onload: function (res) {
+                        if (res.status >= 400) {
+                            console.error('❌ [POS Sync] HTTP ' + res.status + ':', res.responseText);
+                            updateStatusBadge(`Sync Error (HTTP ${res.status})`, '#ef4444');
+                            lastKey = ''; // Reset so it retries automatically on next interval
+                        } else {
+                            let resData = null;
+                            try { resData = JSON.parse(res.responseText); } catch (_) { }
+                            const tranId = resData?.tran_id || '';
+                            if (tranId) {
+                                console.log(`%c💳 [ABA Tran ID] ${tranId} | Ref: ${payload.reference || 'Order'}`, 'background:#005a9c;color:#fff;font-weight:bold;padding:2px 8px;border-radius:3px;');
+                            }
+                            console.log('✅ [POS Sync] Synced successfully to Server (HTTP ' + res.status + ')');
+                            updateStatusBadge(`🟢 ${STORE_ID} | $${total.toFixed(2)}${showQR ? ` (QR: $${qrAmount.toFixed(2)})` : ''}`, '#22c55e');
+                        }
+                    },
+                    onerror: function (err) {
+                        console.error('❌ [POS Sync] Sync failed:', err);
+                        updateStatusBadge('Sync Connection Failed', '#ef4444');
+                        lastKey = ''; // Reset so it retries automatically on next interval
                     }
                 });
             }
-            return;
+        } catch (err) {
+            console.error('[POS Sync Error]', err);
         }
-
-        // ប្រសិនបើនៅលើ PaymentScreen តែ Odoo លាក់ lines ក្នុង DOM -> ប្រើ Cache
-        if (isPayment && items.length === 0) {
-            if (cachedItems.length > 0) {
-                items = cachedItems;
-                if (total === 0) total = cachedTotal;
-            } else {
-                return;
-            }
-        }
-
-        if (items.length > 0) {
-            cachedItems = items;
-        }
-
-        const itemsSum = items.reduce((sum, i) => sum + (Number(i.line_total) || (Number(i.price) * Number(i.qty))), 0);
-        if (itemsSum > 0 && (total === 0 || Math.abs(total - itemsSum) > 0.01)) {
-            total = Math.round(itemsSum * 100) / 100;
-        }
-        if (total > 0) cachedTotal = total;
-
-        // បើគ្មានទំនិញទាំងស្រុង ត្រូវ Reset ត្រឡប់ទៅ IDLE ភ្លាម
-        if (items.length === 0 || total === 0) {
-            cachedItems = [];
-            cachedTotal = 0;
-            if (lastKey !== 'RESET_IDLE') {
-                lastKey = 'RESET_IDLE';
-                console.log('🔄 [POS Sync] No items or total 0 → calling RESET');
-                updateStatusBadge(`POS: ${STORE_ID} (Idle)`, '#94a3b8');
-                GM_xmlhttpRequest({ method: 'POST', url: RESET_API });
-            }
-            return;
-        }
-
-        // ──────────────────────────────────────────────────────────
-        // H. Sync ទៅ Production Server តែប្រសិនបើ Key ផ្លាស់ប្ដូរ
-        // ──────────────────────────────────────────────────────────
-        const showQR   = isPayment;
-        const orderRef = (currentRef && currentRef !== '/' && currentRef !== '-')
-            ? currentRef
-            : (cachedRef && cachedRef !== '/' && cachedRef !== '-')
-                ? cachedRef
-                : 'POS-' + Math.floor(1000 + Math.random() * 9000);
-        const itemsKey = items.map(i => `${i.name}_${i.qty}_${i.price}_${i.image ? '1' : '0'}`).join('|');
-        const key      = `${STORE_ID}|${total}|${showQR}|${itemsKey}|${orderRef}|${currency}`;
-
-        if (total > 0 && key !== lastKey) {
-            lastKey = key;
-
-            const payload = {
-                store_id:     STORE_ID,
-                name:         orderRef,
-                reference:    orderRef,
-                amount_total: total,
-                currency:     currency,
-                items:        items,
-                show_qr:      showQR,
-                status:       'ACTIVE'
-            };
-
-            console.log(`⚡ [POS Sync] store=${STORE_ID} showQR=${showQR} total=$${total} items=${items.length} curr=${currency} ref=${orderRef}`);
-            updateStatusBadge(`Syncing $${total.toFixed(2)} (${items.length} items)...`, '#eab308');
-
-            GM_xmlhttpRequest({
-                method: 'POST',
-                url: SERVER_API,
-                headers: { 'Content-Type': 'application/json' },
-                data: JSON.stringify(payload),
-                onload: function(res) {
-                    if (res.status >= 400) {
-                        console.error('❌ [POS Sync] HTTP ' + res.status + ':', res.responseText);
-                        updateStatusBadge(`Sync Error (HTTP ${res.status})`, '#ef4444');
-                        lastKey = ''; // Reset so it retries automatically on next interval
-                    } else {
-                        console.log('✅ [POS Sync] Synced successfully to Server (HTTP ' + res.status + ')');
-                        updateStatusBadge(`🟢 ${STORE_ID} | $${total.toFixed(2)} (${items.length} items)`, '#22c55e');
-                    }
-                },
-                onerror: function(err) {
-                    console.error('❌ [POS Sync] Sync failed:', err);
-                    updateStatusBadge('Sync Connection Failed', '#ef4444');
-                    lastKey = ''; // Reset so it retries automatically on next interval
-                }
-            });
-        }
-    } catch (err) {
-        console.error('[POS Sync Error]', err);
     }
-}
+
+    /**
+     * ត្រួតពិនិត្យឈ្មោះ Payment Method ថាជា ABA / KHQR / PayWay ឬអត់
+     * បញ្ជាក់៖ មិនរាប់បញ្ចូល Cash និង ACLEDA ដាច់ខាត!
+     */
+    function isQRPaymentMethodName(name) {
+        if (!name) return false;
+        const s = String(name).toLowerCase().trim();
+        if (s.includes('cash') || s.includes('acleda')) return false;
+        return s.includes('aba') || s.includes('khqr') || s.includes('payway') || s.includes('bakong');
+    }
+
+    /**
+     * ស្រង់ឈ្មោះ Payment Method ពី Odoo Paymentline ឱ្យបានត្រឹមត្រូវគ្រប់ករណី
+     */
+    function extractPaymentMethodName(pl) {
+        if (!pl) return '';
+        // 1. pl.payment_method object
+        const m = pl.payment_method || (typeof pl.get_payment_method === 'function' ? pl.get_payment_method() : null);
+        if (m) {
+            const name = m.name || m.display_name || m.title;
+            if (name) return String(name);
+        }
+        // 2. Direct string name on line
+        if (pl.name && typeof pl.name === 'string' && pl.name.toLowerCase() !== 'paymentline') {
+            return pl.name;
+        }
+        // 3. Many2one array tuple [id, name]
+        if (Array.isArray(pl.payment_method_id) && pl.payment_method_id[1]) {
+            return String(pl.payment_method_id[1]);
+        }
+        if (pl.payment_method_id && typeof pl.payment_method_id === 'object') {
+            const name = pl.payment_method_id.name || pl.payment_method_id.display_name;
+            if (name) return String(name);
+        }
+        // 4. Lookup integer ID in pos.payment_methods
+        try {
+            const pos = getOdooPos();
+            const id = typeof pl.payment_method_id === 'number' ? pl.payment_method_id : (m?.id);
+            if (pos && id) {
+                const found = pos.payment_methods?.find?.(item => item.id === id) ||
+                    pos.models?.['pos.payment.method']?.get?.(id);
+                if (found?.name) return String(found.name);
+            }
+        } catch (_) { }
+        return '';
+    }
+
+    /**
+     * ស្រង់ទិន្នន័យពី Payment Lines ទាំងអស់ (គាំទ្រ Split Payment: Cash + ABA, ACLEDA + ABA, etc.)
+     * ត្រឡប់ { hasQRPayment, qrAmount, totalPaid, lines }
+     */
+    function extractPaymentInfo(pos, orderTotal = 0) {
+        let hasQRPayment = false;
+        let qrAmount = 0;
+        let totalPaid = 0;
+        const allLines = [];
+
+        // ១. ស្កេនពី DOM Payment Lines (ស្វែងរកជួរ Line ក្នុង DOM គ្រប់ Version Odoo)
+        try {
+            const candidateLines = document.querySelectorAll(
+                '.paymentlines > .paymentline, .paymentlines .paymentline, ' +
+                '.payment-lines > .payment-line, .payment-lines .payment-line, ' +
+                '.paymentlines > div, .payment-lines > div, ' +
+                '.paymentlines-container > div, .paymentlines-container .paymentline, ' +
+                '[class*="paymentline"], [class*="payment-line"]'
+            );
+
+            for (const el of candidateLines) {
+                // ការពារកុំឱ្យចាប់យក Parent Container (.paymentlines)
+                if (el.querySelector('.paymentline, .payment-line')) continue;
+                if (el.classList.contains('paymentlines') || el.classList.contains('paymentlines-container')) continue;
+                // មិនចាប់ប៊ូតុងខាងឆ្វេង
+                if (el.closest('.paymentmethods, .payment-methods, .payment-methods-list')) continue;
+
+                const lineText = (el.innerText || el.textContent || '').trim();
+                if (!lineText) continue;
+
+                // ពិនិត្យប្រភេទ Method
+                const lower = lineText.toLowerCase();
+                const isCash = lower.includes('cash') || lower.includes('លុយសុទ្ធ');
+                const isAcleda = lower.includes('acleda');
+                const isQR = !isCash && !isAcleda && (lower.includes('aba') || lower.includes('khqr') || lower.includes('payway') || lower.includes('bakong'));
+
+                // ស្រង់តម្លៃពី DOM Line
+                let amt = 0;
+                const inputEl = el.querySelector('input');
+                if (inputEl && inputEl.value) {
+                    const valNum = parseFloat(inputEl.value.replace(/,/g, ''));
+                    if (!isNaN(valNum) && valNum > 0) amt = valNum;
+                }
+                if (!amt) {
+                    const amtEl = el.querySelector('.payment-amount, .amount, .col-amount, .value');
+                    if (amtEl) {
+                        const m = (amtEl.innerText || '').match(/\$\s*([\d,]+\.?\d*)/) || (amtEl.innerText || '').match(/([\d,]+\.\d{2})/);
+                        if (m) amt = parseFloat((m[1] || m[0]).replace(/,/g, ''));
+                    }
+                }
+                if (!amt) {
+                    const m = lineText.match(/\$\s*([\d,]+\.?\d*)/) || lineText.match(/([\d,]+\.\d{2})/);
+                    if (m) amt = parseFloat((m[1] || m[0]).replace(/,/g, ''));
+                }
+
+                amt = Number(amt) || 0;
+                if (amt > 0 || isQR) {
+                    allLines.push({ text: lineText.split('\n')[0], amount: amt, isQR });
+                    totalPaid += amt;
+                    if (isQR && (amt > 0 || orderTotal > 0)) {
+                        hasQRPayment = true;
+                        qrAmount += (amt > 0 ? amt : orderTotal);
+                    }
+                }
+            }
+        } catch (err) {
+            console.warn('[POS Sync] Error reading paymentlines from DOM:', err);
+        }
+
+        // ២. ផ្សំជាមួយ Odoo POS JS Object (Model) ប្រសិនបើ DOM រកមិនឃើញ
+        if (!hasQRPayment && pos) {
+            try {
+                const order = pos.get_order?.() || pos.getOrder?.() || pos.selectedOrder || pos.currentOrder;
+                if (order) {
+                    const rawLines = order.get_paymentlines?.() || order.payment_lines || order.paymentlines || order.paymentLines || order.payment_ids || [];
+                    const lines = Array.isArray(rawLines) ? rawLines : (rawLines && typeof rawLines.length === 'number' ? Array.from(rawLines) : []);
+
+                    for (const pl of lines) {
+                        const name = extractPaymentMethodName(pl);
+                        let amt = 0;
+                        if (typeof pl.get_amount === 'function') {
+                            try { amt = pl.get_amount(); } catch (_) { }
+                        }
+                        if (!amt && pl.amount !== undefined) {
+                            amt = Number(pl.amount);
+                        }
+                        amt = Number(amt) || 0;
+
+                        const isQR = isQRPaymentMethodName(name);
+                        if (amt > 0 || isQR) {
+                            allLines.push({ text: name, amount: amt, isQR });
+                            totalPaid += amt;
+                            if (isQR && (amt > 0 || orderTotal > 0)) {
+                                hasQRPayment = true;
+                                qrAmount += (amt > 0 ? amt : orderTotal);
+                            }
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn('[POS Sync] Error reading paymentlines from POS JS model:', err);
+            }
+        }
+
+        // ៣. Direct Visual Fallback សម្រាប់ Odoo 18 (ស្កេន text លើ Payment Area ទាំងមូល)
+        if (!hasQRPayment) {
+            try {
+                const payArea = document.querySelector('.paymentlines, .payment-lines, .paymentlines-container, .payment-screen, [class*="payment-screen"]') || document.body;
+                const payElements = payArea.querySelectorAll('div, li, tr, span, p');
+                for (const el of payElements) {
+                    if (el.children.length > 4) continue;
+                    if (el.closest('.paymentmethods, .payment-methods, .payment-methods-list')) continue;
+
+                    const t = (el.innerText || el.textContent || '').trim();
+                    if (!t) continue;
+                    const lower = t.toLowerCase();
+                    if ((lower.includes('aba') || lower.includes('khqr') || lower.includes('payway')) && !lower.includes('acleda') && !lower.includes('cash')) {
+                        hasQRPayment = true;
+                        let lineAmt = 0;
+                        const m = t.match(/\$\s*([\d,]+\.?\d*)/) || t.match(/([\d,]+\.\d{2})/);
+                        if (m) lineAmt = parseFloat((m[1] || m[0]).replace(/,/g, ''));
+                        if (!lineAmt || lineAmt <= 0) lineAmt = orderTotal;
+                        qrAmount = lineAmt;
+                        allLines.push({ text: t.split('\n')[0], amount: qrAmount, isQR: true });
+                        break;
+                    }
+                }
+            } catch (_) { }
+        }
+
+        // ៤. ពិនិត្យប៊ូតុង Payment Method ណាដែលកំពុង Active / Selected
+        if (!hasQRPayment) {
+            try {
+                const activeMethodBtn = document.querySelector(
+                    '.paymentmethod.selected, .payment-method.selected, ' +
+                    '.paymentmethod.active, .payment-method.active, ' +
+                    '.paymentmethods .button.active, .paymentmethods .button.selected, ' +
+                    '.paymentmethods .highlight, .payment-method.highlight'
+                );
+                if (activeMethodBtn) {
+                    const btnTxt = (activeMethodBtn.innerText || activeMethodBtn.textContent || '').toLowerCase();
+                    if ((btnTxt.includes('aba') || btnTxt.includes('khqr')) && !btnTxt.includes('acleda') && !btnTxt.includes('cash')) {
+                        hasQRPayment = true;
+                        qrAmount = orderTotal;
+                    }
+                }
+            } catch (_) { }
+        }
+
+        // ៥. ពិនិត្យ Text លើ Body ទាំងមូលស្វែងរកបន្ទាត់ Payment Line របស់ Odoo 18 (ឧ. "ABA KHQR (KS2) $ 0.68 x")
+        if (!hasQRPayment) {
+            try {
+                const bodyText = document.body.innerText || '';
+                const m = bodyText.match(/ABA\s*KHQR[^\n]*?(?:[\$៛]|KHR|USD)\s*([\d,]+\.?\d*)/i);
+                if (m && m[1]) {
+                    hasQRPayment = true;
+                    let lineAmt = parseFloat((m[1] || '').replace(/,/g, ''));
+                    if (!lineAmt || lineAmt <= 0) lineAmt = orderTotal;
+                    qrAmount = lineAmt;
+                    allLines.push({ text: m[0], amount: qrAmount, isQR: true });
+                }
+            } catch (_) { }
+        }
+
+        // ៥. ប្រសិនបើមានតែ ABA មួយគត់ (គ្មាន Cash, គ្មាន ACLEDA) គឺត្រូវគិតថ្លៃសរុបនៃ Order ទាំងមូល
+        const nonQRLines = allLines.filter(l => !l.isQR && l.amount > 0);
+        if (hasQRPayment && nonQRLines.length === 0 && orderTotal > 0) {
+            qrAmount = orderTotal;
+        }
+
+        // ៦. Safety Guard: ចំនួនទឹកប្រាក់ QR មិនអាចធំជាង Order Total ជាដាច់ខាត!
+        if (orderTotal > 0 && qrAmount > orderTotal) {
+            console.warn(`[POS Sync] Clamping qrAmount ($${qrAmount}) to order total ($${orderTotal})`);
+            qrAmount = orderTotal;
+        }
+
+        qrAmount = Math.round(qrAmount * 100) / 100;
+        totalPaid = Math.round(totalPaid * 100) / 100;
+
+        return {
+            hasQRPayment,
+            qrAmount,
+            totalPaid,
+            lines: allLines
+        };
+    }
+
+    /**
+     * ត្រួតពិនិត្យថា Payment Method ដែលកំពុងជ្រើសរើសជា ABA/KHQR ឬអត់
+     */
+    function isActivePaymentMethodQR() {
+        const info = extractPaymentInfo(getOdooPos(), cachedTotal || 0);
+        return Boolean(info.hasQRPayment && info.qrAmount > 0);
+    }
+
+    // Track if we're waiting for QR payment confirmation (block reset until PayWay confirms)
+    let waitingForQRPayment = false;
 
     // ពិនិត្យរៀងរាល់ 250ms
     setInterval(checkPOS, 250);
 
-    // ចាប់ Event Click ដើម្បី Sync ភ្លាមៗ (ចុច Payment, Validate, New Order, etc.)
-    document.addEventListener('click', function(e) {
+    // ចាប់ Event Click ដើម្បី Sync ភ្លាមៗ (ចុច Payment, Validate, Numpad, New Order, etc.)
+    document.addEventListener('click', function (e) {
         const target = e.target;
-        const btn = target?.closest?.('button.validate, .button.validate, button.validation, .payment-screen button.next, button.highlight, .pay-circle, [class*="validate"]');
         const txt = (target?.innerText || target?.textContent || '').trim().toLowerCase();
 
-        // ប្រសិនបើចុចលើប៊ូតុង Validate ត្រូវកត់ត្រាថា Payment រួចរាល់ភ្លាម
-        if (btn || txt === 'validate' || txt.includes('validate')) {
-            console.log('🖱️ [POS Sync] Validate button clicked → resetting display to IDLE');
-            try {
-                cachedItems = [];
-                cachedTotal = 0;
-                cachedRef   = '';
-                lastKey     = 'RESET_IDLE';
-                updateStatusBadge(`Payment Complete (Idle)`, '#94a3b8');
+        // ត្រូវពិនិត្យថាពិតជាប៊ូតុង Validate លើ Payment Screen (មិនចាប់ប៊ូតុង Payment លើ ProductScreen ទេ!)
+        const validateBtn = target?.closest?.('.payment-screen button.validate, .payment-screen .button.validate, .payment-screen button.validation, button.validate, .button.validate');
+        const isValidateClick = Boolean(validateBtn) || (isPaymentScreenActive() && (txt === 'validate' || txt.includes('validate')));
 
-                // Call reset immediately so Customer Display stays in or returns to IDLE!
-                GM_xmlhttpRequest({
-                    method: 'POST',
-                    url: `${SERVER_BASE}/api/reset?store=${getStoreId()}`
-                });
-            } catch (_) {}
+        // ប្រសិនបើចុចលើប៊ូតុង Validate
+        if (isValidateClick) {
+            const isQRPayment = isActivePaymentMethodQR();
+
+            if (isQRPayment) {
+                // 🔒 Payment method មាន ABA/KHQR → មិនត្រូវ reset display ទេ!
+                // ត្រូវរង់ចាំអតិថិជនស្កេន QR សិន → PayWay callback ផ្ញើ SUCCESS មក
+                console.log('🖱️ [POS Sync] Validate clicked BUT payment includes ABA/KHQR → keeping QR displayed, waiting for PayWay callback...');
+                waitingForQRPayment = true;
+                updateStatusBadge(`⏳ Waiting for QR scan...`, '#eab308');
+            } else {
+                // 💵 Payment method គ្មាន ABA (Cash ឬ ACLEDA 100%) → Reset display ភ្លាម
+                console.log('🖱️ [POS Sync] Validate button clicked (Non-QR payment) → resetting display to IDLE');
+                waitingForQRPayment = false;
+                try {
+                    cachedItems = [];
+                    cachedTotal = 0;
+                    cachedRef = '';
+                    lastKey = 'RESET_IDLE';
+                    updateStatusBadge(`Payment Complete (Idle)`, '#94a3b8');
+
+                    // Call authenticated POST reset immediately so Customer Display returns to IDLE
+                    GM_xmlhttpRequest({
+                        method: 'POST',
+                        url: buildResetUrl(getStoreId()),
+                        headers: buildAuthHeaders()
+                    });
+                } catch (_) { }
+            }
         }
 
         // ចុចលើប៊ូតុង New Order (+) ឬដូរ Order Tab
         const newOrderBtn = target?.closest?.('.new-order, .order-button, .ticket-button, button.next');
         if (newOrderBtn || txt.includes('new order') || txt === '+') {
+            waitingForQRPayment = false;
             cachedItems = [];
             cachedTotal = 0;
-            cachedRef   = '';
-            lastKey     = '';
+            cachedRef = '';
+            lastKey = '';
         }
 
-        setTimeout(checkPOS, 30);
+        // ត្រួតពិនិត្យភ្លាមៗពេលចុចលើ Payment Method, Numpad, Pad, ឬប៊ូតុងផ្សេងៗ
+        setTimeout(checkPOS, 50);
         setTimeout(checkPOS, 200);
-        setTimeout(checkPOS, 500);
+        setTimeout(checkPOS, 450);
+    });
+
+    // ចាប់ Event Keyup / Input ពេល Cashier វាយលេខលើ Numpad / Keyboard
+    document.addEventListener('keyup', function () {
+        if (isPaymentScreenActive()) {
+            setTimeout(checkPOS, 100);
+            setTimeout(checkPOS, 350);
+        }
     });
 
 })();

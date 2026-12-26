@@ -1,0 +1,40 @@
+# Dependencies (installed cleanly inside Docker build stage)
+node_modules/
+npm-debug.log*
+
+# Secrets & local environment files (NEVER bake into image layers)
+.env
+.env.*
+!.env.example
+
+# Version control
+.git/
+.gitignore
+
+# Runtime logs & backups
+logs/
+*.log
+backups/
+*.bak
+*.zip
+
+# Legacy cPanel deployment bundle & userscript
+cpanel-production/
+cpanel-production.zip
+Tampermonkey
+Tampermonkey.user.js
+payway_qr_image.png
+
+# Documentation & tests (not needed in runtime image)
+*.md
+tests/
+docker-compose*.yml
+Dockerfile
+.dockerignore
+
+# OS / IDE artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.vercel/

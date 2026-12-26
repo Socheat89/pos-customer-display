@@ -1,0 +1,153 @@
+# ==============================================================================
+# SK COSMETIC — POS Customer Display System
+# Production Docker Compose (Coolify Self-Hosted Compatible)
+# ==============================================================================
+# IMPORTANT:
+#   - Do NOT commit real API keys, tokens, or secrets into this file.
+#   - Configure all sensitive values in the Coolify Dashboard (Runtime-only).
+#   - Application port 3000 is NOT published directly to the public Internet.
+#     Coolify's built-in proxy (Traefik/Caddy) + Cloudflare Tunnel handle HTTPS.
+# ==============================================================================
+
+services:
+  pos-display:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sk-cosmetic/pos-customer-display:production
+    container_name: sk-pos-display-prod
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+
+    # Internal exposure ONLY — never publish 0.0.0.0:3000 directly to the Internet
+    expose:
+      - "3000"
+
+    # Runtime environment variables injected by Coolify Environment Manager
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      APP_URL: ${APP_URL:-https://display.vvc.asia}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://display.vvc.asia,https://skcosmetic.com,https://www.skcosmetic.com,https://*.odoo.com}
+      MAX_BODY_SIZE: ${MAX_BODY_SIZE:-10mb}
+
+      # Upstash Redis (Required for persistent cross-restart session sync & 90d audit log)
+      UPSTASH_REDIS_REST_URL: ${UPSTASH_REDIS_REST_URL:?UPSTASH_REDIS_REST_URL is required}
+      UPSTASH_REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:?UPSTASH_REDIS_REST_TOKEN is required}
+
+      # API Authentication & Store Isolation Secrets
+      API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY is required}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      DEVICE_TOKEN_POS_18: ${DEVICE_TOKEN_POS_18:-}
+      DEVICE_TOKEN_POS_1: ${DEVICE_TOKEN_POS_1:-}
+      DEVICE_TOKEN_SK_CKD: ${DEVICE_TOKEN_SK_CKD:-}
+
+      # Session & QR Code Expiration Controls
+      PAYWAY_LIFETIME: ${PAYWAY_LIFETIME:-10}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-1800}
+      SUCCESS_DISPLAY_TTL_SECONDS: ${SUCCESS_DISPLAY_TTL_SECONDS:-120}
+
+      # ABA PayWay Mode & Endpoint
+      ABA_PAYWAY_MODE: ${ABA_PAYWAY_MODE:-production}
+      ABA_PAYWAY_API_URL: ${ABA_PAYWAY_API_URL:-https://checkout.payway.com.kh/api/payment-gateway/v1/payments/generate-qr}
+
+      # Outlet: SK KS2 (pos_18)
+      ABA_PAYWAY_MERCHANT_ID_POS_18: ${ABA_PAYWAY_MERCHANT_ID_POS_18:-}
+      ABA_PAYWAY_PUBLIC_KEY_POS_18: ${ABA_PAYWAY_PUBLIC_KEY_POS_18:-}
+      MERCHANT_NAME_POS_18: ${MERCHANT_NAME_POS_18:-SK KS2}
+
+      # Outlet: SK NR3 (pos_1)
+      ABA_PAYWAY_MERCHANT_ID_POS_1: ${ABA_PAYWAY_MERCHANT_ID_POS_1:-}
+      ABA_PAYWAY_PUBLIC_KEY_POS_1: ${ABA_PAYWAY_PUBLIC_KEY_POS_1:-}
+      MERCHANT_NAME_POS_1: ${MERCHANT_NAME_POS_1:-SK NR3}
+
+      # Outlet: SK CKD (Set STORE_ID_SK_CKD to Odoo config_id, e.g. pos_2)
+      STORE_ID_SK_CKD: ${STORE_ID_SK_CKD:-sk_ckd}
+      ABA_PAYWAY_MERCHANT_ID_SK_CKD: ${ABA_PAYWAY_MERCHANT_ID_SK_CKD:-}
+      ABA_PAYWAY_PUBLIC_KEY_SK_CKD: ${ABA_PAYWAY_PUBLIC_KEY_SK_CKD:-}
+      MERCHANT_NAME_SK_CKD: ${MERCHANT_NAME_SK_CKD:-SK CKD}
+
+    # Persistent volume for append-only transaction audit log (logs/transactions.jsonl)
+    volumes:
+      - pos_display_logs:/app/logs
+
+    # Writable temporary filesystem for minimal runtime operations
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+
+    # Least-privilege container hardening
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    # Resource limits (adjust based on physical Ubuntu server audit capacity)
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
+
+    # Container health check matching Dockerfile probe
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    # Automatic Docker log rotation to protect server disk space
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+    networks:
+      - sk-display-internal
+
+  # Optional: Isolated Cloudflare Tunnel container (never shares credentials with Node.js app)
+  # Enable manually ONLY if not running cloudflared as a separate Coolify service / host daemon:
+  #   docker compose --profile tunnel up -d
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: sk-cloudflared-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - sk-display-internal
+    depends_on:
+      pos-display:
+        condition: service_healthy
+
+volumes:
+  pos_display_logs:
+    name: sk_pos_display_logs_prod
+
+networks:
+  sk-display-internal:
+    name: sk_display_internal_prod
+    driver: bridge

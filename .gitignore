@@ -1,4 +1,27 @@
+# Dependencies
 node_modules/
+
+# Environment files & secrets (NEVER commit real credentials)
 .env
-.vercel/
+.env.*
+!.env.example
+
+# Runtime logs & transaction data
+logs/
 *.log
+
+# Backups & archives
+backups/
+*.bak
+*.tar.gz
+*.zip
+
+# Local / cloud tool caches
+.vercel/
+.coolify/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

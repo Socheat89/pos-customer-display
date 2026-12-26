@@ -3,7 +3,11 @@
  * -------------------------------------------
  * State machine: IDLE ➜ PENDING ➜ SUCCESS ➜ IDLE
  *
- * - Polls /api/status every ~1100ms
+ * - Polls /api/status every POLL_INTERVAL_MS (3 s) using recursive setTimeout.
+ *   setTimeout fires AFTER each fetch completes, so the gap between requests is
+ *   always exactly 3 s regardless of server response time.  The old setInterval
+ *   approach combined with an isPolling guard caused 5 s / 7 s gaps whenever a
+ *   fetch took longer than the interval.
  * - Renders KHQR QR code via qrcode.js
  * - Handles state transitions without UI glitches or memory leaks
  */
@@ -11,34 +15,74 @@
 (function () {
   "use strict";
 
-  // ── Constants ──────────────────────────────────────────────
-  const POLL_INTERVAL_MS = 3000;
-  const SUCCESS_RESET_MS = 4000;
+  // ── Polling Cadence Constants ───────────────────────────────
+  // Customer Display sync interval (1000ms).
+  // ABA PayWay check-transaction-2 cadence (strict 3000ms) is driven directly by the Node.js backend.
+  const POLL_INTERVAL_MS         = 1000;
+  const SUCCESS_RESET_MS         = 4000;
 
-  // Read ?store= from URL — each display screen has its own store ID.
-  // Example: https://your-app.vercel.app?store=pos_48002
-  const STORE_ID = new URLSearchParams(window.location.search).get("store") || "pos_default";
+  // Read ?store= (and optional &register=) from URL — each display screen is strictly isolated.
+  // Example: https://display.vvc.asia?store=pos_18
+  // Example: https://display.vvc.asia?store=pos_18&register=reg_1
+  const urlParams   = new URLSearchParams(window.location.search);
+  const STORE_ID    = urlParams.get("store") || "";
+  const REGISTER_ID = urlParams.get("register") || urlParams.get("register_id") || "";
 
-  // Append store param to every API call
-  const STATUS_ENDPOINT = `/api/status?store=${encodeURIComponent(STORE_ID)}`;
-  const RESET_ENDPOINT  = `/api/reset?store=${encodeURIComponent(STORE_ID)}`;
+  const STORE_QUERY = `store=${encodeURIComponent(STORE_ID)}${REGISTER_ID ? `&register=${encodeURIComponent(REGISTER_ID)}` : ""}`;
+  // Customer display is strictly read-only — it only polls /api/status.
+  const STATUS_ENDPOINT = `/api/status?${STORE_QUERY}`;
 
 
   // ── State ───────────────────────────────────────────────────
-  let currentState          = "IDLE";  // 'IDLE' | 'PENDING' | 'SUCCESS'
-  let pollTimer             = null;
+  let currentState          = "IDLE";  // 'IDLE' | 'PENDING' | 'SUCCESS' | 'EXPIRED'
+  let pollTimer             = null;    // setTimeout handle for next scheduled poll
   let successTimer          = null;
   let isTransitioning       = false;
-  let isPolling             = false;
   let lastRenderedJson      = "";
+  let lastRenderedItemsJson = "";
   let lastRenderedQr        = "";
   let lastHandledSuccessRef = "";
+
+  // ── Polling State ──────────────────────────────────────────────
+  let reqSeq                = 0;
+  let latestHandledSeq      = 0;
+  let isPollInFlight        = false;
+  let activeAbortController = null;
+  let isPollingActive       = false;
+  let isPaymentModeActive   = false;
+  let paymentCheckCount     = 0;
+
+  // ── Inline Web Worker Ticker (Prevents Chrome background tab throttling) ──
+  let workerTimer = null;
+  try {
+    const workerBlob = new Blob([`
+      let t = null;
+      self.onmessage = function(e) {
+        if (e.data === 'start') {
+          if (t) clearInterval(t);
+          t = setInterval(function() { self.postMessage('tick'); }, 1000);
+        } else if (e.data === 'stop') {
+          if (t) clearInterval(t);
+          t = null;
+        }
+      };
+    `], { type: 'application/javascript' });
+    workerTimer = new Worker(URL.createObjectURL(workerBlob));
+    workerTimer.onmessage = function() {
+      if (isPollingActive && !isPollInFlight) {
+        poll();
+      }
+    };
+  } catch (_) {
+    workerTimer = null;
+  }
 
   // ── DOM References ──────────────────────────────────────────
   const screens = {
     idle:    document.getElementById("screen-idle"),
     pending: document.getElementById("screen-pending"),
     success: document.getElementById("screen-success"),
+    expired: document.getElementById("screen-expired"),
   };
 
   const els = {
@@ -84,10 +128,13 @@
 
   /**
    * Shows one screen, hides others. Uses CSS opacity + pointer-events.
-   * @param {'idle'|'pending'|'success'} name
+   * Guards against null elements (e.g. screen-expired missing from HTML)
+   * so the app never crashes on init with a TypeError.
+   * @param {'idle'|'pending'|'success'|'expired'} name
    */
   function showScreen(name) {
     Object.keys(screens).forEach((key) => {
+      if (!screens[key]) return; // guard: element may not exist in HTML
       if (key === name) {
         screens[key].classList.remove("hidden");
       } else {
@@ -346,6 +393,7 @@
     console.log("[app] → IDLE");
     currentState      = "IDLE";
     lastRenderedJson  = "";
+    lastRenderedItemsJson = "";
     lastRenderedQr    = "";
     isTransitioning   = false;
     clearTimeout(successTimer);
@@ -373,6 +421,11 @@
     }
 
     showScreen("idle");
+
+    // Resume quiet background display sync if it was stopped
+    if (!isPollingActive) {
+      startPolling();
+    }
   }
 
   /**
@@ -388,7 +441,27 @@
     if (els.orderRefChip) {
       els.orderRefChip.textContent = data.reference || "—";
     }
-    renderItems(data.items || [], data.currency);
+    const pendingRefEl = document.getElementById("pending-ref-val");
+    if (pendingRefEl) {
+      pendingRefEl.textContent = data.reference || "—";
+    }
+    const pendingTranEl = document.getElementById("pending-tran-val");
+    if (pendingTranEl) {
+      pendingTranEl.textContent = data.tran_id || "—";
+    }
+
+    // Render items only if item list or content actually changed (prevents DOM wipe & flickering "ញ៉ែកៗ")
+    const itemsJson = JSON.stringify((data.items || []).map(i => [
+      i.name,
+      i.qty,
+      i.price,
+      i.line_total,
+      i.image ? 1 : 0
+    ]));
+    if (itemsJson !== lastRenderedItemsJson) {
+      lastRenderedItemsJson = itemsJson;
+      renderItems(data.items || [], data.currency);
+    }
 
     // Update total bar
     const sym = currencySymbol(data.currency);
@@ -406,14 +479,14 @@
     const rawCurrency = data.currency || (emvTags["53"] === "116" ? "KHR" : "USD");
     const isKHR = rawCurrency.toUpperCase() === "KHR";
 
-    // Determine amount: data.amount_total or Tag 54
-    const totalVal = data.amount_total !== undefined && data.amount_total !== null
-      ? Number(data.amount_total)
-      : (emvTags["54"] ? Number(emvTags["54"]) : 0);
+    // Determine amount for KHQR ticket: data.qr_amount (specific payment method amount) or fallback to data.amount_total / Tag 54
+    const qrAmtVal = (data.qr_amount !== undefined && data.qr_amount !== null && Number(data.qr_amount) > 0)
+      ? Number(data.qr_amount)
+      : (emvTags["54"] ? Number(emvTags["54"]) : Number(data.amount_total || 0));
 
     const formattedKhqrAmt = isKHR
-      ? totalVal.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })
-      : formatAmount(totalVal);
+      ? qrAmtVal.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 })
+      : formatAmount(qrAmtVal);
 
     const khqrAmountEl = document.getElementById("khqr_amount") || els.amountValue;
     if (khqrAmountEl) {
@@ -427,8 +500,13 @@
       els.amountCurrency.textContent = rawCurrency.toUpperCase();
     }
 
-    // Extract merchant name (prioritize data.merchant_name, then EMVCo Tag 59)
-    const merchantName = data.merchant_name || emvTags["59"] || "SO CHEAT Official";
+    // Extract merchant name (prioritize data.merchant_name, data.outlet, EMVCo Tag 59, or store fallback)
+    const storeFallback = STORE_ID === "pos_18"
+      ? "SK KS2"
+      : (STORE_ID === "pos_1"
+        ? "SK NR3"
+        : (STORE_ID.toLowerCase().includes("ckd") ? "SK CKD" : "SK STORE"));
+    const merchantName = data.merchant_name || data.outlet || emvTags["59"] || storeFallback;
     const merchantEl = document.getElementById("khqr_merchant_name") || document.getElementById("khqr-ticket-merchant");
     if (merchantEl) {
       merchantEl.textContent = merchantName;
@@ -442,7 +520,7 @@
     const t3Card       = document.querySelector(".t3-card");
     const t3Caption    = document.querySelector(".t3-caption");
 
-    const showQR = data.show_qr === true || data.is_payment === true || data.payment_mode === true;
+    const showQR = Boolean(data.show_qr);
 
     if (khqrModal) {
       if (showQR && (data.qr_image || data.qr_string)) {
@@ -487,130 +565,245 @@
    * Transition to SUCCESS — full-screen confirmation overlay.
    * Auto-resets to IDLE after SUCCESS_RESET_MS.
    */
-  function toSuccess() {
+  /**
+   * Transition to SUCCESS — luxury boutique confirmation overlay.
+   * Auto-resets to IDLE after SUCCESS_RESET_MS.
+   */
+  function toSuccess(data = {}) {
     if (isTransitioning) return;
     isTransitioning = true;
-    console.log("[app] → SUCCESS");
+    console.log("[app] → SUCCESS (Payment Confirmed)");
     currentState      = "SUCCESS";
     lastRenderedJson  = "";
+    lastRenderedItemsJson = "";
     lastRenderedQr    = "";
+    isPaymentModeActive = false;
+    paymentCheckCount = 0;
+
+    // Requirement: Stop polling immediately as final SUCCESS status is reached!
+    stopPolling();
 
     const khqrModal = document.getElementById("khqr-modal-overlay");
     if (khqrModal) {
       khqrModal.classList.add("hidden-modal");
     }
 
+    // Populate boutique success card dynamic elements
+    const sym = currencySymbol(data.currency);
+    const amtEl = document.getElementById("success-amount-val");
+    if (amtEl) {
+      amtEl.innerHTML = `${sym} ${formatAmount(data.amount_total || 0)} <span class="currency-label">${(data.currency || 'USD').toUpperCase()}</span>`;
+    }
+    const tranEl = document.getElementById("success-tran-id");
+    if (tranEl) {
+      tranEl.textContent = data.paid_tran_id || data.tran_id || data.reference || '—';
+    }
+
     showScreen("success");
 
     // Countdown display
     let secondsLeft = Math.ceil(SUCCESS_RESET_MS / 1000);
-    if (els.countdownText) {
-      els.countdownText.textContent = `Returning in ${secondsLeft}s…`;
+    const countdownEl = document.getElementById("countdown-text");
+    if (countdownEl) {
+      countdownEl.textContent = `Returning in ${secondsLeft}s…`;
     }
 
     const countdownInterval = setInterval(() => {
       secondsLeft--;
-      if (els.countdownText) {
-        els.countdownText.textContent =
+      if (countdownEl) {
+        countdownEl.textContent =
           secondsLeft > 0 ? `Returning in ${secondsLeft}s…` : "Returning…";
       }
     }, 1000);
 
-    successTimer = setTimeout(async () => {
+    successTimer = setTimeout(() => {
       clearInterval(countdownInterval);
-      // Reset only this store's session so the display returns to IDLE
-      try {
-        await fetch(RESET_ENDPOINT, { method: "POST" });
-      } catch (_) { /* non-critical */ }
+      // Customer Display stays strictly read-only (no write credentials in browser).
+      // Server-side SUCCESS TTL and POS cashier actions clear the backend session.
       toIdle();
     }, SUCCESS_RESET_MS);
   }
 
-  // ── Polling ───────────────────────────────────────────────────
-
   /**
-   * Single poll cycle — fetches /api/status and drives state machine.
+   * Transition to EXPIRED — QR session timed out overlay.
    */
+  function toExpired(data = {}) {
+    console.log("[app] → EXPIRED (Session Timed Out)");
+    currentState      = "EXPIRED";
+    lastRenderedJson  = "";
+    lastRenderedQr    = "";
+    isPaymentModeActive = false;
+    paymentCheckCount = 0;
+    clearTimeout(successTimer);
+
+    // Requirement: Stop polling immediately as final EXPIRED status is reached!
+    stopPolling();
+
+    const khqrModal = document.getElementById("khqr-modal-overlay");
+    if (khqrModal) {
+      khqrModal.classList.add("hidden-modal");
+    }
+
+    // Populate boutique expired card dynamic elements
+    const sym = currencySymbol(data.currency);
+    const amtEl = document.getElementById("expired-amount-val");
+    if (amtEl) {
+      amtEl.innerHTML = `${sym} ${formatAmount(data.amount_total || 0)} <span class="currency-label">${(data.currency || 'USD').toUpperCase()}</span>`;
+    }
+    const tranEl = document.getElementById("expired-tran-id");
+    if (tranEl) {
+      tranEl.textContent = data.tran_id || data.reference || '—';
+    }
+
+    showScreen("expired");
+  }
+
+  // ── Robust Self-Scheduling Poller ─────────────────────────────
+  //
+  // DESIGN:
+  //   • Customer Display polls /api/status every 1000ms using Web Worker (to bypass Chrome background tab throttling).
+  //   • ABA PayWay check-transaction-2 API is polled directly by the Node.js backend server every 3000ms.
+  //   • isPollInFlight prevents parallel connection pileup.
+  //   • latestHandledSeq ignores any stale response.
+
   async function poll() {
-    if (isPolling) return;
-    isPolling = true;
+    if (!isPollingActive) return;
+    if (isPollInFlight) return; // Prevent concurrent socket exhaustion
+    isPollInFlight = true;
+
+    const mySeq = ++reqSeq;
 
     try {
-      const url  = `${STATUS_ENDPOINT}&_t=${Date.now()}`;
-      const res  = await fetch(url, {
+      activeAbortController = new AbortController();
+      const timeoutId = setTimeout(() => {
+        try { activeAbortController.abort(); } catch (_) {}
+      }, 5000);
+
+      const url = `${STATUS_ENDPOINT}&_t=${Date.now()}&seq=${mySeq}`;
+      const res = await fetch(url, {
         cache: "no-store",
-        headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" }
+        headers: { "Cache-Control": "no-cache", "Pragma": "no-cache" },
+        signal: activeAbortController.signal,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      clearTimeout(timeoutId);
 
-      const incoming = (data.status || "IDLE").toUpperCase();
+      if (res.ok) {
+        const data = await res.json();
+        // Discard only if a newer response has already been handled
+        if (mySeq >= latestHandledSeq) {
+          latestHandledSeq = mySeq;
+          handleStatusResponse(data);
+        }
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn(`[app] Poll seq=${mySeq} error:`, err.message);
+      }
+    } finally {
+      isPollInFlight = false;
+      // If Web Worker is not active, fallback to setTimeout
+      if (isPollingActive && !workerTimer) {
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, POLL_INTERVAL_MS);
+      }
+    }
+  }
 
-      // ── Debug log (visible in browser DevTools Console) ──
-      console.debug(`[poll] store=${STORE_ID} status=${incoming}`,
-        incoming !== "IDLE" ? `ref=${data.reference} total=${data.amount_total} show_qr=${data.show_qr}` : '');
+  function handleStatusResponse(data) {
+    const incoming = (data.status || "IDLE").toUpperCase();
 
-      switch (incoming) {
-        case "IDLE":
-          if (currentState !== "IDLE" || !screens.pending.classList.contains("hidden")) {
-            toIdle();
-          }
-          break;
+    switch (incoming) {
+      case "IDLE":
+        isPaymentModeActive = false;
+        paymentCheckCount = 0;
+        if (currentState !== "IDLE" || !screens.pending.classList.contains("hidden")) {
+          toIdle();
+        }
+        break;
 
-        case "ACTIVE":
-        case "PENDING": {
-          const itemsList = data.items || [];
-          const totalAmt  = Number(data.amount_total || 0);
+      case "ACTIVE":
+      case "PENDING": {
+        const itemsList = data.items || [];
+        const totalAmt  = Number(data.amount_total || 0);
 
-          // If session has no items AND total is 0, display must be in IDLE welcome state!
-          if (itemsList.length === 0 && totalAmt === 0) {
-            if (currentState !== "IDLE") toIdle();
-            break;
-          }
-
-          const showQR = Boolean(data.show_qr || data.is_payment || data.payment_mode);
-          const currentJson = JSON.stringify({
-            status: incoming,
-            ref: data.reference || '',
-            total: totalAmt,
-            items: itemsList,
-            show_qr: showQR,
-            qr: data.qr_string || '',
-            qr_img: data.qr_image ? data.qr_image.slice(0, 50) : '',
-            updated: data.updated_at || 0
-          });
-
-          if (currentState !== "PENDING" || currentJson !== lastRenderedJson) {
-            lastRenderedJson = currentJson;
-            toPending(data);
-          }
+        // If session has no items AND total is 0, display must be in IDLE welcome state!
+        if (itemsList.length === 0 && totalAmt === 0) {
+          isPaymentModeActive = false;
+          paymentCheckCount = 0;
+          if (currentState !== "IDLE") toIdle();
           break;
         }
 
-        case "SUCCESS":
-        case "PAID":
-          if (currentState !== "SUCCESS" && lastHandledSuccessRef !== (data.reference || "SUCCESS")) {
-            lastHandledSuccessRef = data.reference || "SUCCESS";
-            toSuccess();
-          }
-          break;
+        const hasQrData = Boolean(data.qr_image || data.qr_string);
+        const showQR = Boolean(data.show_qr) && hasQrData;
+        isPaymentModeActive = showQR;
 
-        default:
-          console.warn("[poll] Unknown status:", incoming, data);
+        const currentJson = JSON.stringify({
+          status: incoming,
+          ref: data.reference || '',
+          total: totalAmt,
+          qr_amount: Number(data.qr_amount || 0),
+          items: itemsList.map(i => [i.name, i.qty, i.price, i.line_total]),
+          show_qr: showQR,
+          qr: data.qr_string || '',
+          qr_img: data.qr_image ? data.qr_image.slice(0, 50) : ''
+        });
+
+        if (currentState !== "PENDING" || currentJson !== lastRenderedJson) {
+          lastRenderedJson = currentJson;
+          toPending(data);
+        }
+        break;
       }
-    } catch (err) {
-      console.warn("[app] Poll error:", err.message);
-    } finally {
-      isPolling = false;
+
+      case "SUCCESS":
+      case "PAID":
+        if (currentState !== "SUCCESS" && lastHandledSuccessRef !== (data.reference || "SUCCESS")) {
+          lastHandledSuccessRef = data.reference || "SUCCESS";
+          toSuccess(data);
+        }
+        break;
+
+      case "EXPIRED":
+      case "TIMEOUT":
+        if (currentState !== "EXPIRED") {
+          toExpired(data);
+        }
+        break;
+
+      default:
+        console.warn("[poll] Unknown status:", incoming, data);
     }
   }
 
   // ── Bootstrap ─────────────────────────────────────────────────
 
   function startPolling() {
-    // Run immediately, then on interval
+    if (isPollingActive) return;
+    isPollingActive = true;
+    reqSeq = 0;
+    latestHandledSeq = 0;
+    if (workerTimer) {
+      workerTimer.postMessage('start');
+    }
     poll();
-    pollTimer = setInterval(poll, POLL_INTERVAL_MS);
+  }
+
+  function stopPolling() {
+    isPollingActive = false;
+    isPollInFlight = false;
+    latestHandledSeq = reqSeq + 1000;
+    if (workerTimer) {
+      workerTimer.postMessage('stop');
+    }
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch (_) {}
+      activeAbortController = null;
+    }
+    if (pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
   }
 
   function init() {
@@ -618,11 +811,10 @@
     showScreen("idle");
     currentState = "IDLE";
 
-    // Show active store on idle screen so staff can verify correct store
+    // Active store indicator (hidden completely per user request)
     const storeEl = document.getElementById("idle-store-indicator");
     if (storeEl) {
-      storeEl.textContent = `Store: ${STORE_ID}`;
-      storeEl.style.display = STORE_ID !== "default" ? "block" : "none";
+      storeEl.style.display = "none";
     }
 
     // Setup close button on KHQR modal
@@ -634,8 +826,13 @@
       });
     }
 
+    if (!STORE_ID) {
+      console.warn("[app] Missing ?store= query parameter. Open with e.g. ?store=pos_18 or ?store=pos_1");
+      return;
+    }
+
     startPolling();
-    console.log(`[app] Initialised — store=${STORE_ID} | polling every ${POLL_INTERVAL_MS}ms | endpoint=${STATUS_ENDPOINT}`);
+    console.log(`[app] Initialised — store=${STORE_ID}${REGISTER_ID ? ` register=${REGISTER_ID}` : ""} | endpoint=${STATUS_ENDPOINT}`);
   }
 
   // DOM ready guard
@@ -647,7 +844,7 @@
 
   // Cleanup on page unload (prevents memory leaks in kiosk/embedded tabs)
   window.addEventListener("beforeunload", () => {
-    clearInterval(pollTimer);
+    stopPolling();
     clearTimeout(successTimer);
   });
 })();

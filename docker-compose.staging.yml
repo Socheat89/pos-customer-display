@@ -1,0 +1,96 @@
+# ==============================================================================
+# SK COSMETIC — POS Customer Display System
+# Staging Docker Compose (Sandbox ABA PayWay Credentials Only)
+# ==============================================================================
+
+services:
+  pos-display-staging:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sk-cosmetic/pos-customer-display:staging
+    container_name: sk-pos-display-staging
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+
+    expose:
+      - "3000"
+
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      APP_URL: ${APP_URL:-https://staging-display.vvc.asia}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://staging-display.vvc.asia,https://skcosmetic.com,https://www.skcosmetic.com,https://*.odoo.com}
+      ABA_PAYWAY_MODE: sandbox
+      ABA_PAYWAY_API_URL: ${ABA_PAYWAY_API_URL:-https://checkout-sandbox.payway.com.kh/api/payment-gateway/v1/payments/generate-qr}
+
+      # Separate Staging Upstash Redis database (DO NOT share production Redis!)
+      UPSTASH_REDIS_REST_URL: ${UPSTASH_REDIS_REST_URL:?UPSTASH_REDIS_REST_URL is required}
+      UPSTASH_REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:?UPSTASH_REDIS_REST_TOKEN is required}
+
+      # Separate Staging Auth Secrets
+      API_SECRET_KEY: ${API_SECRET_KEY:?API_SECRET_KEY is required}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      DEVICE_TOKEN_POS_18: ${DEVICE_TOKEN_POS_18:-}
+      DEVICE_TOKEN_POS_1: ${DEVICE_TOKEN_POS_1:-}
+      DEVICE_TOKEN_SK_CKD: ${DEVICE_TOKEN_SK_CKD:-}
+
+      # Sandbox ABA PayWay Credentials ONLY
+      ABA_PAYWAY_MERCHANT_ID_POS_18: ${ABA_PAYWAY_MERCHANT_ID_POS_18:-}
+      ABA_PAYWAY_PUBLIC_KEY_POS_18: ${ABA_PAYWAY_PUBLIC_KEY_POS_18:-}
+      ABA_PAYWAY_MERCHANT_ID_POS_1: ${ABA_PAYWAY_MERCHANT_ID_POS_1:-}
+      ABA_PAYWAY_PUBLIC_KEY_POS_1: ${ABA_PAYWAY_PUBLIC_KEY_POS_1:-}
+      STORE_ID_SK_CKD: ${STORE_ID_SK_CKD:-sk_ckd}
+      ABA_PAYWAY_MERCHANT_ID_SK_CKD: ${ABA_PAYWAY_MERCHANT_ID_SK_CKD:-}
+      ABA_PAYWAY_PUBLIC_KEY_SK_CKD: ${ABA_PAYWAY_PUBLIC_KEY_SK_CKD:-}
+
+      PAYWAY_LIFETIME: ${PAYWAY_LIFETIME:-5}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-900}
+      SUCCESS_DISPLAY_TTL_SECONDS: ${SUCCESS_DISPLAY_TTL_SECONDS:-60}
+
+    volumes:
+      - pos_display_logs_staging:/app/logs
+
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+        reservations:
+          cpus: "0.1"
+          memory: 96M
+
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    networks:
+      - sk-display-staging-net
+
+volumes:
+  pos_display_logs_staging:
+    name: sk_pos_display_logs_staging
+
+networks:
+  sk-display-staging-net:
+    name: sk_display_internal_staging
+    driver: bridge

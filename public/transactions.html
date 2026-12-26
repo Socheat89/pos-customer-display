@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABA PayWay Transaction Audit & Investigation — SK Cosmetic</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23005A9C'/><text x='12' y='17' text-anchor='middle' font-size='14' font-weight='900' fill='white' font-family='Arial'>A</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --primary: #005a9c;
+      --primary-dark: #003e6d;
+      --primary-light: #e0f2fe;
+      --bg: #f8fafc;
+      --card-bg: #ffffff;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+      --success-bg: #ecfdf5;
+      --success-text: #047857;
+      --success-border: #a7f3d0;
+      --pending-bg: #fffbeb;
+      --pending-text: #b45309;
+      --pending-border: #fde68a;
+      --expired-bg: #fef2f2;
+      --expired-text: #b91c1c;
+      --expired-border: #fecaca;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      color: var(--text-main);
+      line-height: 1.5;
+      padding: 24px 16px;
+    }
+
+    .container {
+      max-width: 1240px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+      background: white;
+      padding: 20px 24px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-title h1 {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+    .brand-title span.badge {
+      background: var(--primary-light);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .header-actions {
+      display: flex;
+      gap: 10px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: white;
+      color: var(--text-main);
+      cursor: pointer;
+      transition: all 0.15s ease;
+      text-decoration: none;
+    }
+    .btn:hover {
+      background: #f1f5f9;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: white;
+      border-color: var(--primary);
+    }
+    .btn-primary:hover {
+      background: var(--primary-dark);
+    }
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+
+    /* Filter Bar */
+    .filter-card {
+      background: white;
+      padding: 18px 20px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      margin-bottom: 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .search-box {
+      flex: 1;
+      min-width: 260px;
+      position: relative;
+    }
+    .search-input {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .search-input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(0, 90, 156, 0.1);
+    }
+    select.filter-select {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-family: inherit;
+      background: white;
+      outline: none;
+      cursor: pointer;
+    }
+
+    /* Table */
+    .table-card {
+      background: white;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    .table-responsive {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+    }
+    th {
+      background: #f8fafc;
+      color: var(--text-muted);
+      font-weight: 700;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      text-transform: uppercase;
+      font-size: 11px;
+      letter-spacing: 0.5px;
+    }
+    td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tr:last-child td {
+      border-bottom: none;
+    }
+    tr:hover td {
+      background: #fcfdfe;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+    }
+    .tran-id-cell {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Badges */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      white-space: nowrap;
+    }
+    .status-success {
+      background: var(--success-bg);
+      color: var(--success-text);
+      border: 1px solid var(--success-border);
+    }
+    .status-pending {
+      background: var(--pending-bg);
+      color: var(--pending-text);
+      border: 1px solid var(--pending-border);
+    }
+    .status-expired {
+      background: var(--expired-bg);
+      color: var(--expired-text);
+      border: 1px solid var(--expired-border);
+    }
+
+    /* Modal */
+    .modal-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(15, 23, 42, 0.6);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+      padding: 20px;
+    }
+    .modal-overlay.active {
+      display: flex;
+    }
+    .modal-content {
+      background: white;
+      border-radius: 16px;
+      width: 100%;
+      max-width: 680px;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .modal-header h3 {
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .modal-body {
+      padding: 20px;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    .modal-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      background: #f8fafc;
+    }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .detail-item {
+      background: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .detail-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .detail-value {
+      font-weight: 600;
+      color: var(--text-main);
+      word-break: break-all;
+    }
+
+    .timeline {
+      margin-top: 16px;
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+    .timeline-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+    .timeline-item {
+      position: relative;
+      padding-left: 20px;
+      margin-bottom: 12px;
+      border-left: 2px solid var(--border);
+    }
+    .timeline-item:last-child {
+      border-left-color: transparent;
+    }
+    .timeline-item::before {
+      content: '';
+      position: absolute;
+      left: -5px;
+      top: 3px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+    .timeline-time {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .timeline-text {
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .support-box {
+      margin-top: 14px;
+      background: #eff6ff;
+      border: 1px dashed #93c5fd;
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .support-box pre {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      white-space: pre-wrap;
+      color: #1e3a8a;
+    }
+
+    .empty-state {
+      padding: 48px 16px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+
+    <!-- Header -->
+    <header>
+      <div class="brand-title">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#005a9c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+          <line x1="2" y1="10" x2="22" y2="10"></line>
+        </svg>
+        <div>
+          <h1>ABA PayWay Transaction Audit</h1>
+          <p style="font-size: 12px; color: var(--text-muted);">Investigation & verification log for SK Cosmetic POS Outlets</p>
+        </div>
+        <span class="badge">Live Store</span>
+      </div>
+
+      <div class="header-actions">
+        <button class="btn" id="btn-refresh" title="Refresh transaction list">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+          Refresh
+        </button>
+        <button class="btn" id="btn-auth" title="Set API / Admin key for audit access">
+          Set Key
+        </button>
+        <button class="btn" id="btn-export-csv" title="Download CSV report">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          Export CSV
+        </button>
+        <a href="/" class="btn btn-primary" target="_blank">
+          View Customer Display
+        </a>
+      </div>
+    </header>
+
+    <!-- Filter Bar -->
+    <div class="filter-card">
+      <div class="search-box">
+        <input type="text" id="input-search" class="search-input" placeholder="Search by Odoo Reference (e.g. 00018-001) or Tran ID…" />
+      </div>
+
+      <select id="select-store" class="filter-select">
+        <option value="">All Outlets</option>
+        <option value="pos_18">SK KS2 (pos_18)</option>
+        <option value="pos_1">SK NR3 (pos_1)</option>
+        <option value="sk_ckd">SK CKD (sk_ckd)</option>
+        <option value="pos_1">SK NR3 (pos_1)</option>
+      </select>
+
+      <select id="select-status" class="filter-select">
+        <option value="">All Statuses</option>
+        <option value="SUCCESS">Approved / Paid</option>
+        <option value="PENDING">Pending</option>
+        <option value="EXPIRED">Expired</option>
+      </select>
+
+      <button class="btn btn-primary" id="btn-search">Search</button>
+    </div>
+
+    <!-- Transactions Table -->
+    <div class="table-card">
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Date & Time</th>
+              <th>Outlet</th>
+              <th>Odoo Reference</th>
+              <th>ABA Tran ID</th>
+              <th>Amount</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="tx-tbody">
+            <tr>
+              <td colspan="7" class="empty-state">Loading transactions…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Detail & Investigation Modal -->
+  <div class="modal-overlay" id="modal-detail">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 id="modal-title">Transaction Details</h3>
+        <button class="btn btn-sm" id="modal-close">✕</button>
+      </div>
+
+      <div class="modal-body" id="modal-body">
+        <!-- Injected via JavaScript -->
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn" id="btn-copy-support">📋 Copy for ABA Support</button>
+        <button class="btn btn-primary" id="btn-modal-verify">🔄 Check with ABA Now</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let activeTxList = [];
+    let selectedTx = null;
+
+    function getAuthHeaders(extra = {}) {
+      const key = sessionStorage.getItem('sk_audit_api_key') || '';
+      return key ? { ...extra, 'X-API-Key': key } : { ...extra };
+    }
+
+    function promptForApiKey() {
+      const current = sessionStorage.getItem('sk_audit_api_key') || '';
+      const val = window.prompt('Enter Admin / API Key (stored only in this tab session):', current ? '' : '');
+      if (val !== null) {
+        if (val.trim()) {
+          sessionStorage.setItem('sk_audit_api_key', val.trim());
+        } else {
+          sessionStorage.removeItem('sk_audit_api_key');
+        }
+        loadTransactions();
+      }
+    }
+
+    async function exportCsv() {
+      try {
+        const res = await fetch('/api/transactions?export=csv', { headers: getAuthHeaders() });
+        if (res.status === 401 || res.status === 403) {
+          alert('Unauthorized: click "Set Key" and enter your Admin / API Key.');
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'payway-transactions.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        alert(`Export failed: ${err.message}`);
+      }
+    }
+
+    document.getElementById('btn-auth')?.addEventListener('click', promptForApiKey);
+    document.getElementById('btn-export-csv')?.addEventListener('click', exportCsv);
+
+    async function loadTransactions() {
+      const q = document.getElementById('input-search').value.trim();
+      const store = document.getElementById('select-store').value;
+      const status = document.getElementById('select-status').value;
+
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      if (store) params.set('store', store);
+      if (status) params.set('status', status);
+      params.set('limit', '100');
+
+      const tbody = document.getElementById('tx-tbody');
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Loading transactions…</td></tr>';
+
+      try {
+        const res = await fetch(`/api/transactions?${params.toString()}`, { headers: getAuthHeaders() });
+        if (res.status === 401 || res.status === 403 || res.status === 503) {
+          const errData = await res.json().catch(() => ({}));
+          tbody.innerHTML = `<tr><td colspan="7" class="empty-state" style="color:#b45309;">${errData.error || 'Authentication required.'} Click <strong>Set Key</strong> above to sign in.</td></tr>`;
+          return;
+        }
+        const data = await res.json();
+        activeTxList = data.results || (data.transaction ? [data.transaction] : []);
+        renderTable(activeTxList);
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state" style="color:red;">Error loading transactions: ${err.message}</td></tr>`;
+      }
+    }
+
+    function renderTable(list) {
+      const tbody = document.getElementById('tx-tbody');
+      if (!list || list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No transactions found matching your criteria.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map((tx, idx) => {
+        const dateStr = tx.created_at ? new Date(tx.created_at).toLocaleString() : '—';
+        const st = (tx.status || 'PENDING').toUpperCase();
+        let badgeClass = 'status-pending';
+        let badgeLabel = 'PENDING';
+        if (st === 'SUCCESS' || st === 'PAID' || st === 'APPROVED') {
+          badgeClass = 'status-success';
+          badgeLabel = 'PAID / APPROVED';
+        } else if (st === 'EXPIRED') {
+          badgeClass = 'status-expired';
+          badgeLabel = 'EXPIRED';
+        }
+
+        const amtStr = `${tx.currency === 'KHR' ? '៛' : '$'} ${Number(tx.amount || 0).toFixed(2)}`;
+
+        return `
+          <tr>
+            <td style="white-space:nowrap; font-size:12px; color:var(--text-muted);">${dateStr}</td>
+            <td><strong>${escapeHtml(tx.outlet || tx.store_id || '—')}</strong></td>
+            <td><span class="mono">${escapeHtml(tx.reference || '—')}</span></td>
+            <td>
+              <div class="tran-id-cell">
+                <span class="mono" style="font-weight:700; color:#005a9c;">${escapeHtml(tx.tran_id)}</span>
+                <button class="btn btn-sm" onclick="copyText('${escapeHtml(tx.tran_id)}', this)" title="Copy tran_id">Copy</button>
+              </div>
+            </td>
+            <td><strong>${amtStr}</strong></td>
+            <td><span class="status-badge ${badgeClass}">${badgeLabel}</span></td>
+            <td>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm" onclick="openDetails('${escapeHtml(tx.tran_id)}')">Details</button>
+                <button class="btn btn-sm btn-primary" onclick="verifyTx('${escapeHtml(tx.tran_id)}', '${escapeHtml(tx.store_id || '')}', this)">Verify</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function copyText(txt, btn) {
+      navigator.clipboard.writeText(txt);
+      if (btn) {
+        const orig = btn.innerText;
+        btn.innerText = 'Copied!';
+        setTimeout(() => btn.innerText = orig, 1500);
+      }
+    }
+
+    function openDetails(tranId) {
+      selectedTx = activeTxList.find(t => t.tran_id === tranId);
+      if (!selectedTx) return;
+
+      const modal = document.getElementById('modal-detail');
+      const body = document.getElementById('modal-body');
+      document.getElementById('modal-title').textContent = `Transaction: ${selectedTx.tran_id}`;
+
+      const dateStr = selectedTx.created_at ? new Date(selectedTx.created_at).toLocaleString() : '—';
+      const paidStr = selectedTx.paid_at ? new Date(selectedTx.paid_at).toLocaleString() : 'Not yet confirmed';
+
+      // ABA Support Ready Text
+      const supportText = `Merchant ID: ${selectedTx.merchant_id || 'SKKS2instore'}\n` +
+                          `Transaction ID (tran_id): ${selectedTx.tran_id}\n` +
+                          `Order Reference: ${selectedTx.reference}\n` +
+                          `Amount: ${selectedTx.amount} ${selectedTx.currency}\n` +
+                          `Req Time: ${selectedTx.req_time || 'N/A'}\n` +
+                          `Outlet: ${selectedTx.outlet} (${selectedTx.store_id})\n` +
+                          `Status: ${selectedTx.status}`;
+
+      const timelineHtml = (selectedTx.events || []).map(ev => `
+        <div class="timeline-item">
+          <div class="timeline-time">${new Date(ev.time).toLocaleTimeString()} · ${escapeHtml(ev.event)}</div>
+          <div class="timeline-text">${escapeHtml(ev.message || ev.status || '')}</div>
+        </div>
+      `).join('') || '<p style="color:var(--text-muted); font-size:12px;">No event logs yet.</p>';
+
+      body.innerHTML = `
+        <div class="detail-grid">
+          <div class="detail-item">
+            <div class="detail-label">Transaction ID (tran_id)</div>
+            <div class="detail-value mono" style="color:var(--primary); font-weight:700;">${escapeHtml(selectedTx.tran_id)}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Odoo Order Reference</div>
+            <div class="detail-value mono">${escapeHtml(selectedTx.reference)}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Outlet & Store</div>
+            <div class="detail-value">${escapeHtml(selectedTx.outlet)} (${escapeHtml(selectedTx.store_id)})</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Merchant ID (ABA)</div>
+            <div class="detail-value mono">${escapeHtml(selectedTx.merchant_id || '—')}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Amount & Currency</div>
+            <div class="detail-value">${selectedTx.amount} ${selectedTx.currency}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Created At</div>
+            <div class="detail-value">${dateStr}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Paid At</div>
+            <div class="detail-value">${paidStr}</div>
+          </div>
+          <div class="detail-item">
+            <div class="detail-label">Current Status</div>
+            <div class="detail-value"><strong>${escapeHtml(selectedTx.status)}</strong></div>
+          </div>
+        </div>
+
+        <div class="support-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <strong style="font-size:11px; text-transform:uppercase; color:#1e3a8a;">ABA Support Template (Click to copy below):</strong>
+          </div>
+          <pre id="pre-support">${escapeHtml(supportText)}</pre>
+        </div>
+
+        <div class="timeline">
+          <div class="timeline-title">Audit Trail & Lifecycle Events</div>
+          ${timelineHtml}
+        </div>
+      `;
+
+      modal.classList.add('active');
+    }
+
+    async function verifyTx(tranId, storeId, btn) {
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'Checking…';
+      }
+      try {
+        const res = await fetch('/api/transactions', {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ action: 'verify', tran_id: tranId, store_id: storeId })
+        });
+        const result = await res.json();
+        if (result.is_paid) {
+          alert(`✅ Confirmed PAID by ABA PayWay!\nStatus: ${result.status}`);
+        } else {
+          alert(`ℹ️ ABA Response: Not yet confirmed or still pending.\nStatus: ${result.status}`);
+        }
+        await loadTransactions();
+        if (selectedTx && selectedTx.tran_id === tranId) {
+          openDetails(tranId);
+        }
+      } catch (err) {
+        alert(`❌ Verification failed: ${err.message}`);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = 'Verify';
+        }
+      }
+    }
+
+    // Event Listeners
+    document.getElementById('btn-refresh').addEventListener('click', loadTransactions);
+    document.getElementById('btn-search').addEventListener('click', loadTransactions);
+    document.getElementById('input-search').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') loadTransactions();
+    });
+    document.getElementById('select-store').addEventListener('change', loadTransactions);
+    document.getElementById('select-status').addEventListener('change', loadTransactions);
+
+    document.getElementById('modal-close').addEventListener('click', () => {
+      document.getElementById('modal-detail').classList.remove('active');
+    });
+    document.getElementById('modal-detail').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-detail') {
+        document.getElementById('modal-detail').classList.remove('active');
+      }
+    });
+
+    document.getElementById('btn-copy-support').addEventListener('click', function() {
+      const pre = document.getElementById('pre-support');
+      if (pre) {
+        copyText(pre.innerText, this);
+      }
+    });
+
+    document.getElementById('btn-modal-verify').addEventListener('click', function() {
+      if (selectedTx) {
+        verifyTx(selectedTx.tran_id, selectedTx.store_id, this);
+      }
+    });
+
+    // Initial Load
+    loadTransactions();
+  </script>
+</body>
+</html>
+

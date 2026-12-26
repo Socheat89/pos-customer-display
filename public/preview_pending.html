@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="km" dir="ltr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SK Store — Pending Order Preview | Modern Luxe</title>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap"
+    rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/style.css?v=20261110_hero_brand_luxe_v3" />
+  <style>
+    /* Force pending screen visible for preview */
+    #screen-pending {
+      display: flex !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+    }
+    #screen-idle {
+      display: none !important;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="app">
+
+    <!-- Screen Pending Preview -->
+    <section id="screen-pending" aria-label="Order and payment screen">
+      
+      <!-- ── LEFT PANEL: Brand Logo Showcase (48%) ── -->
+      <div class="panel-left">
+        <div class="brand-hero-wrapper">
+          <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="hero-brand-logo" />
+          <span id="order-ref-chip" class="hidden" style="display: none;"></span>
+        </div>
+      </div><!-- /panel-left -->
+
+      <!-- ── RIGHT PANEL: Order Details + Receipt (52%) ─────── -->
+      <div class="panel-right">
+        <div class="right-content-wrapper">
+          <header class="receipt-header">
+            <div class="receipt-header-left">
+              <h2>Order Summary</h2>
+              <span class="receipt-header-km">បញ្ជីទំនិញ</span>
+            </div>
+            <div class="receipt-items-counter">2 items</div>
+          </header>
+
+          <div class="items-list-container">
+            <!-- Sample Item 1 -->
+            <div class="item-row">
+              <div class="item-thumb-wrapper item-thumb-empty">
+                <svg class="item-placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
+                  <line x1="3" y1="6" x2="21" y2="6"></line>
+                  <path d="M16 10a4 4 0 0 1-8 0"></path>
+                </svg>
+              </div>
+              <div class="item-main-info">
+                <span class="item-name">Hydrating Facial Serum 50ml</span>
+                <span class="item-sub-detail">
+                  <span class="item-qty-badge">1x</span>
+                  $ 24.50
+                </span>
+              </div>
+              <div class="item-price-col">
+                <span class="item-line-total">$ 24.50</span>
+              </div>
+            </div>
+
+            <!-- Sample Item 2 -->
+            <div class="item-row">
+              <div class="item-thumb-wrapper item-thumb-empty">
+                <svg class="item-placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
+                  <line x1="3" y1="6" x2="21" y2="6"></line>
+                  <path d="M16 10a4 4 0 0 1-8 0"></path>
+                </svg>
+              </div>
+              <div class="item-main-info">
+                <span class="item-name">Velvet Matte Lip Tint #03</span>
+                <span class="item-sub-detail">
+                  <span class="item-qty-badge">2x</span>
+                  $ 9.00
+                </span>
+              </div>
+              <div class="item-price-col">
+                <span class="item-line-total">$ 18.00</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Total Card -->
+          <div class="receipt-total-card receipt-total-row">
+            <div class="total-meta-left">
+              <span class="receipt-total-label">Total to Pay</span>
+              <span class="receipt-total-sub">តម្លៃសរុបត្រូវទូទាត់</span>
+            </div>
+            <div class="total-meta-right">
+              <span class="receipt-total-value">$ 42.50</span>
+            </div>
+          </div>
+        </div>
+      </div><!-- /panel-right -->
+
+    </section>
+
+  </div>
+</body>
+</html>
+

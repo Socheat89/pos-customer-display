@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="km" dir="ltr">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SK Cosmetic — Payment Successful | Unified Standard</title>
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Kantumruy+Pro:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap"
+    rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/style.css?v=20261110_hero_brand_luxe_v3" />
+  <style>
+    /* Preview forces success modal visible */
+    #screen-success {
+      display: flex !important;
+      opacity: 1 !important;
+      visibility: visible !important;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+  </style>
+</head>
+
+<body>
+  <div id="app">
+
+    <!-- Screen Pending Preview Background -->
+    <section id="screen-pending">
+      <div class="panel-left">
+        <div class="brand-hero-wrapper">
+          <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="hero-brand-logo" />
+          <div class="hero-status-pill">
+            <span class="hero-status-dot"></span>
+            <span class="order-ref-chip">Order #SO48002-001</span>
+          </div>
+          <p class="hero-guidance-text">
+            សូមពិនិត្យមើលបញ្ជីទំនិញ និងតម្លៃសរុប<br />មុនពេលធ្វើការស្កែនទូទាត់ប្រាក់
+          </p>
+        </div>
+      </div>
+      <div class="panel-right">
+        <div class="right-content-wrapper">
+          <header class="receipt-header">
+            <div class="receipt-header-left">
+              <h2>Order Summary</h2>
+              <span class="receipt-header-km">បញ្ជីទំនិញ</span>
+            </div>
+            <div class="receipt-items-counter">2 items</div>
+          </header>
+          <div class="items-list-container">
+            <div class="item-row">
+              <div class="item-thumb-wrapper item-thumb-empty">
+                <svg class="item-placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+              </div>
+              <div class="item-main-info">
+                <div class="item-name">Hydrating Facial Serum 50ml</div>
+                <div class="item-sub-detail"><span class="item-qty-badge">1</span> × $ 5.50 / ដប</div>
+              </div>
+              <div class="item-line-total">$ 5.50</div>
+            </div>
+            <div class="item-row">
+              <div class="item-thumb-wrapper item-thumb-empty">
+                <svg class="item-placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/></svg>
+              </div>
+              <div class="item-main-info">
+                <div class="item-name">Velvet Matte Lipstick Coral #03</div>
+                <div class="item-sub-detail"><span class="item-qty-badge">1</span> × $ 3.00 / ដើម</div>
+              </div>
+              <div class="item-line-total">$ 3.00</div>
+            </div>
+          </div>
+          <div class="receipt-total-card">
+            <div class="total-meta-left">
+              <span class="receipt-total-label">Total to Pay</span>
+              <span class="receipt-total-sub">តម្លៃសរុបត្រូវទូទាត់</span>
+            </div>
+            <div class="total-meta-right">
+              <span class="receipt-total-value">$ 8.50</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SUCCESS OVERLAY (Preview Active) -->
+    <section id="screen-success" aria-label="Payment successful">
+      <div class="boutique-modal-card" role="status">
+
+        <!-- Company Logo Header -->
+        <div class="card-brand-header">
+          <img src="https://i.ibb.co/rRYJVdWQ/1.png" alt="SK Cosmetic Logo" class="card-brand-logo" />
+        </div>
+
+        <!-- Emerald Dual Ring Checkmark -->
+        <div class="status-icon-ring success-ring" aria-hidden="true">
+          <svg class="status-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+
+        <!-- Status Pill -->
+        <div class="status-pill-tag success-tag">
+          <span class="status-dot-emerald"></span>
+          <span>Payment Confirmed</span>
+        </div>
+
+        <!-- Main Titles -->
+        <h2 class="card-main-title">ការទូទាត់ជោគជ័យ</h2>
+        <p class="card-sub-title">Thank you for your payment!</p>
+
+        <!-- Amount Box in Champagne/Ivory -->
+        <div class="card-amount-box">
+          <span class="card-amount-label">ចំនួនទឹកប្រាក់ទទួលបាន • Amount Paid</span>
+          <div class="card-amount-val">
+            $ 8.50 <span class="currency-label">USD</span>
+          </div>
+        </div>
+
+        <!-- Auto Reset Countdown Pill -->
+        <div class="card-countdown-wrapper">
+          <span class="countdown-dot-pulse"></span>
+          <span>Returning in 4s…</span>
+        </div>
+
+      </div><!-- /boutique-modal-card -->
+    </section>
+
+  </div>
+</body>
+
+</html>

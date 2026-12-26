@@ -1,18 +1,32 @@
 /**
  * api/callback.js
  * ---------------
- * Receives payment confirmations from ABA PayWay or test calls.
- * Supports BOTH GET and POST requests.
+ * Receives payment pushback notifications from ABA PayWay.
  *
- * Examples:
- *   POST /api/callback?store=pos_18  { "status": 0, "tran_id": "..." }
- *   GET  /api/callback?store=pos_18&status=00
- *   GET  /api/callback?store=pos_18&status=SUCCESS
+ * Security Guarantees:
+ * - NEVER marks an order as paid purely from untrusted query parameters or QR scan events.
+ * - REMOVED legacy `force=true`, `test=true`, `set_success=true` bypass flags.
+ * - Always verifies payment confirmation server-side via ABA PayWay `check-transaction-2`
+ *   before transitioning a session to SUCCESS.
+ * - Strict store isolation: never guesses a store by scanning all sessions and never writes
+ *   to a shared cross-store `pos_default` key.
+ * - Idempotency guard works in both Redis and RAM.
  */
 
-import { Redis } from "@upstash/redis";
+import { Redis } from '@upstash/redis';
+import { checkPaywayTransaction, stopPaywayPoller } from './paywayPoller.js';
+import { recordTransactionEvent } from './transactionLogger.js';
+import {
+  buildMemoryKey,
+  buildSessionKey,
+  redactSecrets,
+  resolveCanonicalStoreId,
+  sanitizeStoreId
+} from './security.js';
 
 let _redis = null;
+const _memoryCallbackLocks = new Set();
+
 function getRedis() {
   if (!_redis && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
     try {
@@ -24,194 +38,212 @@ function getRedis() {
   return _redis;
 }
 
-/** Normalise any status value from ABA PayWay or test call to a boolean. */
-function isPaymentSuccessful(status) {
-  if (status === undefined || status === null) return false;
-  const s = String(status).trim().toUpperCase();
-  return (
-    s === "0" ||
-    s === "00" ||
-    s === "SUCCESS" ||
-    s === "APPROVED" ||
-    s === "PAID" ||
-    s === "OK" ||
-    s === "TRUE" ||
-    s === "1"
-  );
+/** Parse request body safely (JSON or form-urlencoded). */
+function parseBody(req) {
+  if (typeof req.body === 'object' && req.body !== null) {
+    return req.body;
+  }
+  if (typeof req.body === 'string' && req.body.length > 0) {
+    try {
+      return JSON.parse(req.body);
+    } catch (_) {
+      try {
+        return Object.fromEntries(new URLSearchParams(req.body));
+      } catch (_) {}
+    }
+  }
+  return {};
 }
 
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-
-  if (req.method === "OPTIONS") return res.status(200).end();
-
-  if (req.method !== "POST" && req.method !== "GET") {
-    return res.status(405).json({ error: "Method Not Allowed. Use GET or POST." });
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
+    return res.status(405).json({ error: 'Method Not Allowed. Use GET or POST.' });
   }
 
   try {
     const redis = getRedis();
-    if (!redis) {
-      return res.status(503).json({ error: "Upstash Redis not configured" });
-    }
-
-    // Parse body safely
-    let body = {};
-    if (typeof req.body === "object" && req.body !== null) {
-      body = req.body;
-    } else if (typeof req.body === "string" && req.body.length > 0) {
-      try {
-        body = JSON.parse(req.body);
-      } catch (_) {
-        try {
-          body = Object.fromEntries(new URLSearchParams(req.body));
-        } catch (_) {}
-      }
-    }
-
+    const body = parseBody(req);
     const query = req.query || {};
 
-    // Extract transaction identifiers
-    const tranId    = query.tran_id || body.tran_id || query.tranId || body.tranId || null;
-    const reference = query.reference || body.reference || query.ref || body.ref || null;
+    const tranId = String(query.tran_id || body.tran_id || query.tranId || body.tranId || '').trim() || null;
+    const reference = String(query.reference || body.reference || query.ref || body.ref || '').trim() || null;
+    const rawRegister = query.register || query.register_id || body.register_id || null;
+    const registerId = rawRegister ? sanitizeStoreId(rawRegister) : null;
 
-    // Resolve storeId
-    let storeId = query.store || query.store_id || body.store_id || body.store || body.pos_id || null;
+    // Resolve store strictly from explicit store param or trusted Redis mapping
+    let storeId = resolveCanonicalStoreId(query.store || query.store_id || body.store_id || body.store || null);
 
-    // Lookup storeId by tranId in Redis if not directly provided
-    if (!storeId && tranId) {
+    if (!storeId && tranId && redis) {
       try {
         const mapped = await redis.get(`payway_tran_${tranId}`);
-        if (mapped) storeId = String(mapped);
+        if (mapped) storeId = resolveCanonicalStoreId(String(mapped));
       } catch (_) {}
     }
 
-    // Lookup storeId by reference in Redis if still missing
-    if (!storeId && reference) {
+    if (!storeId && reference && redis) {
       try {
         const mapped = await redis.get(`payway_ref_${reference}`);
-        if (mapped) storeId = String(mapped);
+        if (mapped) storeId = resolveCanonicalStoreId(String(mapped));
       } catch (_) {}
     }
 
-    // If still missing, check if any active/pending session exists in Redis
-    if (!storeId) {
-      try {
-        const keys = await redis.keys("pos_session_*");
-        for (const k of keys || []) {
-          if (k === "pos_session_pos_default") continue;
-          const val = await redis.get(k);
-          if (val) {
-            const parsed = typeof val === "string" ? JSON.parse(val) : val;
-            if (parsed && (parsed.status === "ACTIVE" || parsed.status === "PENDING")) {
-              storeId = k.replace("pos_session_", "");
-              break;
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!storeId) {
-      storeId = "pos_default";
-    }
-
-    // Extract payment status
-    const rawStatus =
-      query.status ??
-      body.status ??
-      query.tran_status ??
-      body.tran_status ??
-      query.code ??
-      body.code ??
-      query.payment_status ??
-      body.payment_status ??
-      null;
-
-    // Check if status is a success or if user explicitly requested a test confirmation
-    const isSuccess =
-      isPaymentSuccessful(rawStatus) ||
-      query.set_success === "true" ||
-      query.test === "true" ||
-      query.force === "true";
-
-    // If no status provided at all and no test flag on a GET request without query, return info
-    if (rawStatus === null && !isSuccess && req.method === "GET" && !query.store) {
+    // Minimal health response for bare GET ping (without leaking any state)
+    if (req.method === 'GET' && !tranId && !storeId) {
       return res.status(200).json({
         success: true,
-        message: "ABA PayWay Callback endpoint is online. Call with ?store=<id>&status=00 to confirm payment.",
-        supported_methods: ["GET", "POST"]
+        message: 'ABA PayWay callback endpoint is online.'
       });
     }
 
-    if (!isSuccess) {
-      console.warn(`[callback] Non-success status "${rawStatus}" for store=${storeId}`);
-      return res.status(200).json({
+    if (!tranId) {
+      return res.status(400).json({
         success: false,
-        message: "Payment status is not confirmed. Session unchanged.",
-        received_status: rawStatus,
-        store_id: storeId,
+        error: 'Missing tran_id. Payment confirmation requires a verifiable transaction identifier.'
       });
     }
 
-    // Callback idempotency: prevent duplicate processing for the same tran_id
-    if (tranId) {
+    if (!storeId) {
+      console.warn(`[callback] Could not map tran_id=${tranId} to a store; refusing cross-store guess.`);
+      return res.status(404).json({
+        success: false,
+        error: 'Unknown store for transaction identifier.'
+      });
+    }
+
+    // Idempotency guard: prevent duplicate processing for the same tran_id
+    if (_memoryCallbackLocks.has(tranId)) {
+      return res.status(200).json({
+        success: true,
+        status: 'SUCCESS',
+        message: 'Duplicate callback ignored (already processed).',
+        store_id: storeId,
+        _duplicate: true
+      });
+    }
+    if (redis) {
       try {
-        const cbLockKey = `callback_lock_${tranId}`;
-        const existingCb = await redis.get(cbLockKey);
+        const existingCb = await redis.get(`callback_lock_${tranId}`);
         if (existingCb) {
-          console.log(`[callback] Duplicate callback blocked for tran_id=${tranId}`);
           return res.status(200).json({
             success: true,
-            status: "SUCCESS",
-            message: "Duplicate callback. Transaction already processed.",
+            status: 'SUCCESS',
+            message: 'Duplicate callback ignored (already processed).',
             store_id: storeId,
-            _duplicate: true,
+            _duplicate: true
           });
         }
-        await redis.set(cbLockKey, "1", { ex: 60 });
       } catch (_) {}
     }
 
-    // Update Redis session
-    const key = `pos_session_${storeId}`;
-    const raw = await redis.get(key);
+    // TRUSTED SERVER-SIDE VERIFICATION against ABA PayWay check-transaction-2
+    const verifiedPaid = await checkPaywayTransaction(tranId, storeId);
 
-    let session = {};
-    if (raw) {
-      session = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!verifiedPaid) {
+      console.warn(`[callback] Rejected unverified callback for tran_id=${tranId} (store=${storeId}).`);
+      recordTransactionEvent({
+        tranId,
+        event: 'CALLBACK_UNVERIFIED',
+        status: null,
+        message: 'Callback received but ABA PayWay check-transaction-2 did not confirm APPROVED/PAID.',
+        details: redactSecrets({ storeId, method: req.method })
+      }).catch(() => {});
+
+      return res.status(202).json({
+        success: false,
+        message: 'Payment not yet confirmed by ABA PayWay. Session unchanged.',
+        store_id: storeId
+      });
+    }
+
+    // Lock tran_id once confirmed
+    _memoryCallbackLocks.add(tranId);
+    const unlockTimer = setTimeout(() => _memoryCallbackLocks.delete(tranId), 60_000);
+    if (unlockTimer.unref) unlockTimer.unref();
+
+    if (redis) {
+      try {
+        await redis.set(`callback_lock_${tranId}`, '1', { ex: 60 });
+      } catch (_) {}
+    }
+
+    const memKey = buildMemoryKey(storeId, registerId);
+    const redisKey = buildSessionKey(storeId, registerId);
+    const successTtlSec = Math.max(30, Number(process.env.SUCCESS_DISPLAY_TTL_SECONDS || 120));
+
+    if (!global._posMemorySessions) global._posMemorySessions = new Map();
+    let session = global._posMemorySessions.get(memKey) || null;
+
+    if (!session && redis) {
+      try {
+        const raw = await redis.get(redisKey);
+        if (raw) session = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      } catch (_) {}
+    }
+
+    // Prevent stale callback for an older order from overwriting a newer active order
+    if (session && session.tran_id && session.tran_id !== tranId && (session.status === 'ACTIVE' || session.status === 'PENDING')) {
+      console.warn(`[callback] Tran ID mismatch for ${memKey}: active=${session.tran_id}, callback=${tranId}. Audit updated without overwriting newer order.`);
+      recordTransactionEvent({
+        tranId,
+        event: 'CALLBACK_CONFIRMED_LATE',
+        status: 'SUCCESS',
+        message: `Late ABA PayWay callback verified PAID for ${tranId}; active screen belongs to ${session.tran_id}.`,
+        details: { storeId }
+      }).catch(() => {});
+      return res.status(200).json({
+        success: true,
+        status: 'SUCCESS',
+        message: 'Late payment verified and logged; newer order preserved on screen.',
+        store_id: storeId
+      });
     }
 
     const updatedSession = {
-      ...session,
-      status: "SUCCESS",
+      ...(session || { store_id: storeId, register_id: registerId || null }),
+      status: 'SUCCESS',
+      show_qr: false,
+      qr_string: null,
+      qr_image: null,
+      abapay_deeplink: null,
       paid_at: new Date().toISOString(),
       updated_at: Date.now(),
-      paid_tran_id: tranId || session.tran_id || null,
+      paid_tran_id: tranId
     };
 
-    // Save to Redis key per store (TTL 300s)
-    await redis.set(key, JSON.stringify(updatedSession), { ex: 300 });
+    global._posMemorySessions.set(memKey, updatedSession);
 
-    // Also mirror to pos_default
-    if (storeId !== "pos_default") {
-      await redis.set("pos_session_pos_default", JSON.stringify(updatedSession), { ex: 300 });
+    if (redis) {
+      try {
+        await redis.set(redisKey, JSON.stringify(updatedSession), { ex: successTtlSec });
+      } catch (redisErr) {
+        console.warn('[callback] Redis save skipped:', redisErr.message);
+      }
     }
 
-    console.log(`[callback] Payment SUCCESS confirmed! store=${storeId}, ref=${session.reference || tranId}`);
+    stopPaywayPoller(tranId);
+    stopPaywayPoller(registerId ? memKey : storeId);
+
+    recordTransactionEvent({
+      tranId,
+      event: 'CALLBACK_CONFIRMED',
+      status: 'SUCCESS',
+      message: 'Payment verified PAID via ABA PayWay check-transaction-2 following pushback callback.',
+      details: redactSecrets({ storeId, method: req.method })
+    }).catch(err => console.warn('[callback] Audit log error:', err.message));
+
+    console.log(`[callback] Verified payment SUCCESS! slot=${memKey}, tran_id=${tranId}`);
 
     return res.status(200).json({
       success: true,
-      status: "SUCCESS",
-      message: "Payment confirmed. Customer display updated to SUCCESS.",
+      status: 'SUCCESS',
+      message: 'Payment verified and confirmed. Customer display updated to SUCCESS.',
       store_id: storeId,
-      reference: session.reference || tranId,
+      reference: updatedSession.reference || tranId
     });
   } catch (err) {
-    console.error("[callback] Error:", err);
-    return res.status(500).json({ error: "Internal Server Error", message: err.message });
+    console.error('[callback] Error:', err.message);
+    return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
