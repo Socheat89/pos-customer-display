@@ -782,6 +782,69 @@ html, body {
   letter-spacing: -0.2px;
 }
 
+.item-row.item-row-combo-child {
+  margin-top: -4px;
+  padding: 6px 14px 6px 28px;
+  background: #F8FAFC;
+  border-style: dashed;
+  border-color: #CBD5E1;
+  box-shadow: none;
+  gap: 8px;
+}
+
+.combo-child-indent {
+  color: #94A3B8;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.item-combo-child-text {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-khmer), var(--font-main);
+  font-size: 0.82rem;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-qty-badge-sub {
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  background: #E2E8F0;
+  color: #334155;
+}
+
+.item-combo-child-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-combo-included {
+  font-family: var(--font-khmer), var(--font-main);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748B;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.item-free-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  background: #DCFCE7;
+  color: #166534;
+}
+
 /* Pinned Bottom Receipt Total Card */
 .receipt-total-card,
 .receipt-total-row {

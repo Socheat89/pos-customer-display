@@ -321,15 +321,33 @@
 
     items.forEach((item) => {
       const row = document.createElement("div");
-      row.className = "item-row";
+      const isComboChild = Boolean(item.is_combo_child);
+      row.className = isComboChild ? "item-row item-row-combo-child" : "item-row";
 
       const cleanName = cleanItemName(item.name);
       const itemQty   = Number(item.qty || 1);
       const itemPrice = Number(item.price || 0);
-      const lineTotal = item.line_total !== undefined ? Number(item.line_total) : itemPrice;
+      const lineTotal = isComboChild
+        ? 0
+        : ((item.line_total !== undefined && item.line_total !== null) ? Number(item.line_total) : itemPrice);
       const unitLabel = item.uom || item.unit || item.uom_name || item.product_uom || 'ដើម';
       const unitPrice = itemQty > 0 ? (lineTotal / itemQty) : lineTotal;
       const itemImg   = item.image || item.image_url || item.img || null;
+
+      if (isComboChild) {
+        row.innerHTML = `
+          <div class="combo-child-indent" aria-hidden="true">↳</div>
+          <div class="item-main-info">
+            <div class="item-combo-child-text" title="${escapeHtml(cleanName)}">
+              <span class="item-qty-badge item-qty-badge-sub">${itemQty}</span>
+              <span class="item-combo-child-name">${escapeHtml(cleanName)}</span>
+            </div>
+          </div>
+          <div class="item-combo-included">រួមបញ្ចូល</div>
+        `;
+        fragment.appendChild(row);
+        return;
+      }
 
       const placeholderSvg = `<svg class="item-placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>`;
 
@@ -341,6 +359,10 @@
              ${placeholderSvg}
            </div>`;
 
+      const priceDisplay = lineTotal === 0
+        ? `<span class="item-free-badge">FREE</span>`
+        : `${sym} ${formatAmount(lineTotal)}`;
+
       row.innerHTML = `
         ${imageHtml}
         <div class="item-main-info">
@@ -349,7 +371,7 @@
             <span class="item-qty-badge">${itemQty}</span> × ${sym} ${formatAmount(unitPrice)} / ${escapeHtml(unitLabel)}
           </div>
         </div>
-        <div class="item-line-total">${sym} ${formatAmount(lineTotal)}</div>
+        <div class="item-line-total">${priceDisplay}</div>
       `;
 
       if (itemImg) {
@@ -456,6 +478,7 @@
       i.qty,
       i.price,
       i.line_total,
+      Boolean(i.is_combo_child),
       i.image ? `${i.image.length}:${String(i.image).slice(-12)}` : '0'
     ]));
     if (itemsJson !== lastRenderedItemsJson) {
@@ -749,7 +772,7 @@
           ref: data.reference || '',
           total: totalAmt,
           qr_amount: Number(data.qr_amount || 0),
-          items: itemsList.map(i => [i.name, i.qty, i.price, i.line_total]),
+          items: itemsList.map(i => [i.name, i.qty, i.price, i.line_total, Boolean(i.is_combo_child)]),
           show_qr: showQR,
           qr: data.qr_string || '',
           qr_img: data.qr_image ? data.qr_image.slice(0, 50) : ''

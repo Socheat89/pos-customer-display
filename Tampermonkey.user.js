@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Odoo POS Dynamic Store Extractor & Popup KHQR Sync
 // @namespace    http://tampermonkey.net/
-// @version      15.01
+// @version      15.02
 // @description  Auto-detect POS Store/Register ID and sync securely to SK Cosmetic Customer Display (Coolify / Docker) with Popup KHQR on Payment
 // @author       Doem Socheat
 // @match        *://skco-test-saas19-0917.odoo.com/*
@@ -78,7 +78,7 @@
         });
     }
 
-    console.log('%c[Customer Display Sync v15.00] ACTIVE', 'background:#0284c7;color:#fff;font-weight:bold;font-size:12px;padding:4px 8px;border-radius:4px;');
+    console.log('%c[Customer Display Sync v15.02] ACTIVE', 'background:#0284c7;color:#fff;font-weight:bold;font-size:12px;padding:4px 8px;border-radius:4px;');
     console.log('Server:', SERVER_BASE, '| Register:', REGISTER_ID || '(default)', '| POS URL:', window.location.href);
 
     // ── Guard: Prevent running on Customer Display / API / Coolify Admin pages ──
@@ -330,19 +330,38 @@
     }
 
     /**
+     * ស្រង់តម្លៃសរុបផ្លូវការពី Odoo POS JS Model (null ប្រសិនបើរកមិនឃើញ)
+     */
+    function getModelOrderTotal(pos) {
+        if (!pos) return null;
+        try {
+            const order = pos.get_order?.() || pos.getOrder?.() || pos.selectedOrder || pos.currentOrder;
+            if (order) {
+                const candidates = [
+                    typeof order.get_total_with_tax === 'function' ? order.get_total_with_tax() : undefined,
+                    typeof order.getTotalWithTax === 'function' ? order.getTotalWithTax() : undefined,
+                    typeof order.get_total === 'function' ? order.get_total() : undefined,
+                    typeof order.getTotal === 'function' ? order.getTotal() : undefined,
+                    order.amount_total,
+                    order.total
+                ];
+                for (const val of candidates) {
+                    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+                        return Math.round(val * 100) / 100;
+                    }
+                }
+            }
+        } catch (_) { }
+        return null;
+    }
+
+    /**
      * ស្រង់តម្លៃសរុប (Total Amount)
      */
     function extractTotal(pos) {
-        // ១. ស្រង់ពី Odoo POS Object
-        if (pos) {
-            try {
-                const order = pos.get_order?.() || pos.getOrder?.() || pos.selectedOrder || pos.currentOrder;
-                if (order) {
-                    const total = order.get_total_with_tax?.() ?? order.get_total?.() ?? order.getTotalWithTax?.() ?? order.getTotal?.() ?? order.amount_total ?? order.total;
-                    if (typeof total === 'number' && total > 0) return total;
-                }
-            } catch (_) { }
-        }
+        // ១. ស្រង់ពី Odoo POS Object (Authoritative — រួមបញ្ចូល Combo, Discount, Loyalty, Tax)
+        const modelTotal = getModelOrderTotal(pos);
+        if (modelTotal !== null) return modelTotal;
 
         // ២. ស្វែងរក Total Element ក្នុង Odoo POS (Product Screen & Payment Screen)
         const totalSelectors = [
@@ -603,9 +622,118 @@
     }
 
     /**
-     * ស្រង់ទិន្នន័យពី Orderline នីមួយៗ (គាំទ្រទាំង Odoo 16/17/18 និង DOM fallback)
+     * បម្លែងតម្លៃទៅជា number ត្រឹមត្រូវ (រក្សា 0 ជាតម្លៃត្រឹមត្រូវ មិនច្រឡំជា null)
      */
-    function extractLineDetails(l, el, pos, idx) {
+    function toValidNum(v) {
+        if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+    }
+
+    /**
+     * ទាញ Unique keys ទាំងអស់របស់ Orderline (សម្រាប់ផ្គូផ្គង Combo Parent ↔ Child ក្នុង Odoo 17/18/19
+     * ទោះបីជា combo_line_ids ផ្ទុក numeric ID [2,3], string UUID, tuple [id,name], ឬ object ក៏ដោយ)
+     */
+    function getOrderlineKeys(l) {
+        if (l === null || l === undefined) return [];
+        if (typeof l === 'number') return [`id:${l}`, `raw:${l}`];
+        if (typeof l === 'string') {
+            const s = l.trim();
+            if (!s) return [];
+            if (/^\d+$/.test(s)) return [`id:${s}`, `raw:${s}`];
+            if (s.startsWith('uuid:') || s.startsWith('cid:') || s.startsWith('id:')) return [s];
+            return [`uuid:${s}`, `raw:${s}`];
+        }
+        if (Array.isArray(l) && l.length > 0) return getOrderlineKeys(l[0]);
+        const keys = [];
+        if (l.uuid) keys.push(`uuid:${l.uuid}`);
+        if (l.cid) keys.push(`cid:${l.cid}`);
+        if (l.id !== undefined && l.id !== null) keys.push(`id:${l.id}`);
+        return keys;
+    }
+
+    function getOrderlineKey(l) {
+        const keys = getOrderlineKeys(l);
+        return keys.length > 0 ? keys[0] : null;
+    }
+
+    /**
+     * ស្រង់បញ្ជី Combo Child keys ពី Parent line (គាំទ្រ Array / Set / Odoo OWL relation)
+     */
+    function getComboChildRefs(l) {
+        if (!l) return [];
+        const raw = l.combo_line_ids || l.comboLines || (typeof l.getComboLineIds === 'function' ? l.getComboLineIds() : null);
+        if (!raw) return [];
+        try {
+            if (Array.isArray(raw)) return raw;
+            if (typeof raw.values === 'function' && raw instanceof Set) return Array.from(raw);
+            if (typeof raw.length === 'number') return Array.from(raw);
+        } catch (_) { }
+        return [];
+    }
+
+    /**
+     * ពិនិត្យថា DOM Orderline គឺជា Combo Child line (Indented / Nested / គ្មានតម្លៃ) ឬអត់
+     */
+    function isDomComboChild(el) {
+        if (!el) return false;
+        // Nested .orderline inside another .orderline
+        if (el.parentElement && el.parentElement.closest('.orderline')) return true;
+        const cls = String(el.className || '').toLowerCase();
+        if (cls.includes('combo-line') || cls.includes('combo-child') || cls.includes('combo-item') || cls.includes('combo_line')) {
+            return true;
+        }
+        // Odoo 18/19 indented combo subline (e.g. ps-4 / ms-3 / fst-italic) with no price displayed
+        const hasIndent = /\b(ps-[345]|ms-[345]|pl-[345]|ml-[345])\b/.test(cls);
+        const hasPriceEl = Boolean(el.querySelector('.price, .product-price, [class*="price"]'));
+        const txt = el.innerText || el.textContent || '';
+        const hasDollar = /\$\s*\d/.test(txt);
+        if (hasIndent && !hasPriceEl && !hasDollar) return true;
+        return false;
+    }
+
+    /**
+     * ស្រង់ទិន្នន័យពី Orderline នីមួយៗ (គាំទ្រទាំង Odoo 16/17/18/19 Combo, Discount, និង DOM fallback)
+     */
+    function extractLineDetails(l, el, pos, idx, opts = {}) {
+        const comboChildMap = opts.comboChildMap || null;
+        const lineKeys = getOrderlineKeys(l);
+        const lineKey = lineKeys[0] || null;
+
+        // ០. ពិនិត្យថាជា Combo Parent ឬ Combo Child (ឧ. Buy 1 Get 1 Combo)
+        const childRefs = getComboChildRefs(l);
+        let isComboParent = childRefs.length > 0;
+        if (!isComboParent && typeof l?.isCombo === 'function') {
+            try { isComboParent = Boolean(l.isCombo()); } catch (_) { }
+        }
+
+        let parentRef = l?.combo_parent_id || l?.comboParent || null;
+        if (!parentRef && typeof l?.get_parent_orderline === 'function') {
+            try { parentRef = l.get_parent_orderline(); } catch (_) { }
+        }
+        let isPartOfComboFn = false;
+        if (typeof l?.isPartOfCombo === 'function') {
+            try { isPartOfComboFn = Boolean(l.isPartOfCombo()); } catch (_) { }
+        }
+        let parentKey = getOrderlineKey(parentRef);
+        let matchedChildFromMap = false;
+        if (comboChildMap) {
+            for (const lk of lineKeys) {
+                if (comboChildMap.has(lk)) {
+                    matchedChildFromMap = true;
+                    if (!parentKey) parentKey = comboChildMap.get(lk);
+                    break;
+                }
+            }
+        }
+        const isComboChild = Boolean(
+            parentRef ||
+            l?.combo_item_id ||
+            isPartOfComboFn ||
+            matchedChildFromMap ||
+            (!l && isDomComboChild(el))
+        );
+
         // ១. ស្វែងរក Product Record និង Product ID
         let prod = null;
         if (typeof l?.get_product === 'function') {
@@ -682,78 +810,93 @@
         }
 
         // ៣. ស្រង់ចំនួន (Quantity)
-        let qty = 0;
+        let qty = null;
         if (typeof l?.get_quantity === 'function') {
-            try { qty = l.get_quantity(); } catch (_) { }
+            try { qty = toValidNum(l.get_quantity()); } catch (_) { }
         }
-        if (!qty && l?.quantity !== undefined) qty = Number(l.quantity);
-        if (!qty && l?.qty !== undefined) qty = Number(l.qty);
+        if (qty === null && l?.quantity !== undefined) qty = toValidNum(l.quantity);
+        if (qty === null && l?.qty !== undefined) qty = toValidNum(l.qty);
 
-        if ((!qty || isNaN(qty)) && el) {
+        if (qty === null && el) {
             const qtyEl = el.querySelector?.('.qty, .quantity, em');
             if (qtyEl) {
                 const m = (qtyEl.innerText || '').match(/([0-9]+(?:\.[0-9]+)?)/);
                 if (m) qty = parseFloat(m[1]);
             }
-            if (!qty) {
+            if (qty === null) {
                 const m = (el.innerText || '').match(/^([0-9]+)\s+/);
                 if (m) qty = parseFloat(m[1]);
             }
         }
-        if (!qty || isNaN(qty) || qty <= 0) qty = 1;
+        if (qty === null || qty <= 0) qty = 1;
 
-        // ៤. ស្រង់តម្លៃរាយ (Unit Price) និងតម្លៃសរុបប្រចាំជួរ (Line Total)
-        let price = 0;
-        let lineTotal = 0;
+        // ៤. ស្រង់ Discount % និងតម្លៃ (ប្រើ null check ដើម្បីកុំឱ្យ $0.00 Free / 100% Discount ច្រឡំជា missing)
+        let discount = null;
+        if (typeof l?.get_discount === 'function') {
+            try { discount = toValidNum(l.get_discount()); } catch (_) { }
+        }
+        if (discount === null) discount = toValidNum(l?.discount) ?? 0;
 
+        let lineTotal = null;
+        let price = null;
+
+        // 4a. អាទិភាពខ្ពស់បំផុត៖ តម្លៃសរុបប្រចាំជួរដែលគណនា Discount & Tax រួចរាល់ពី Odoo
+        if (typeof l?.get_price_with_tax === 'function') {
+            try { lineTotal = toValidNum(l.get_price_with_tax()); } catch (_) { }
+        }
+        if (lineTotal === null && typeof l?.get_display_price === 'function') {
+            try { lineTotal = toValidNum(l.get_display_price()); } catch (_) { }
+        }
+        if (lineTotal === null) lineTotal = toValidNum(l?.price_subtotal_incl);
+        if (lineTotal === null && typeof l?.get_price_without_tax === 'function') {
+            try { lineTotal = toValidNum(l.get_price_without_tax()); } catch (_) { }
+        }
+        if (lineTotal === null) lineTotal = toValidNum(l?.price_subtotal);
+
+        // 4b. Unit price (គិត discount ពេល fallback)
         if (typeof l?.get_unit_display_price === 'function') {
-            try { price = l.get_unit_display_price(); } catch (_) { }
+            try { price = toValidNum(l.get_unit_display_price()); } catch (_) { }
         }
-        if (!price && typeof l?.get_unit_price === 'function') {
-            try { price = l.get_unit_price(); } catch (_) { }
+        if (price === null && typeof l?.get_unit_price === 'function') {
+            try { price = toValidNum(l.get_unit_price()); } catch (_) { }
         }
-        if (!price && typeof l?.get_display_price === 'function') {
-            try { lineTotal = l.get_display_price(); } catch (_) { }
-        }
-        if (!lineTotal && typeof l?.get_price_with_tax === 'function') {
-            try { lineTotal = l.get_price_with_tax(); } catch (_) { }
-        }
-        if (!lineTotal && typeof l?.get_price_without_tax === 'function') {
-            try { lineTotal = l.get_price_without_tax(); } catch (_) { }
+        if (price === null) price = toValidNum(l?.price_unit);
+        if (price === null) price = toValidNum(l?.unit_price);
+        if (price === null) price = toValidNum(l?.price);
+
+        // Fallback ទៅ catalog lst_price លុះត្រាតែគ្មានតម្លៃណាមួយទាល់តែសោះ (null ទាំង ២) និងមិនមែន Combo Child
+        if (lineTotal === null && price === null && !isComboChild) {
+            price = toValidNum(prod?.lst_price) ?? toValidNum(prod?.price);
         }
 
-        // Odoo 17/18 fields (price_unit, price_subtotal_incl)
-        if (!price && l?.price_unit !== undefined) price = Number(l.price_unit);
-        if (!price && l?.unit_price !== undefined) price = Number(l.unit_price);
-        if (!price && l?.price !== undefined) price = Number(l.price);
-
-        if (!lineTotal && l?.price_subtotal_incl !== undefined) lineTotal = Number(l.price_subtotal_incl);
-        if (!lineTotal && l?.price_subtotal !== undefined) lineTotal = Number(l.price_subtotal);
-
-        // តម្លៃពី Product Record
-        if (!price && prod?.lst_price !== undefined) price = Number(prod.lst_price);
-        if (!price && prod?.price !== undefined) price = Number(prod.price);
-
-        // DOM Fallback សម្រាប់តម្លៃ
-        if ((!price || price <= 0) && (!lineTotal || lineTotal <= 0) && el) {
+        // DOM Fallback សម្រាប់តម្លៃ (រំលងប្រសិនបើជា Combo Child)
+        if (lineTotal === null && price === null && !isComboChild && el) {
             const priceEl = el.querySelector?.('.price, .product-price, .price-per-unit, [class*="price"]');
             if (priceEl) {
-                const m = (priceEl.innerText || '').match(/\$\s*([0-9]+\.[0-9]{2})/);
-                if (m) lineTotal = parseFloat(m[1]);
+                const m = (priceEl.innerText || '').match(/\$\s*([\d,]+\.?\d*)/);
+                if (m) lineTotal = parseFloat(m[1].replace(/,/g, ''));
             }
-            if (!lineTotal) {
-                const matches = [...(el.innerText || '').matchAll(/\$\s*([0-9]+\.[0-9]{2})/g)];
+            if (lineTotal === null) {
+                const matches = [...(el.innerText || '').matchAll(/\$\s*([\d,]+\.?\d*)/g)];
                 if (matches.length > 0) {
-                    lineTotal = parseFloat(matches[matches.length - 1][1]);
+                    lineTotal = parseFloat(matches[matches.length - 1][1].replace(/,/g, ''));
                 }
             }
         }
 
-        if (!lineTotal && price > 0) lineTotal = price * qty;
-        if (!price && lineTotal > 0 && qty > 0) price = lineTotal / qty;
+        if (lineTotal === null && price !== null) {
+            const factor = Math.max(0, 1 - (discount / 100));
+            lineTotal = Math.round(price * qty * factor * 100) / 100;
+        }
+        if (lineTotal === null) lineTotal = 0;
+        if (price === null) price = qty > 0 ? (lineTotal / qty) : lineTotal;
 
-        price = Number(price) || 0;
-        lineTotal = Number(lineTotal) || (price * qty);
+        // រក្សាទុក raw total ផ្ទៃក្នុង (សម្រាប់ករណី Odoo ដាក់ parent=$0 តែ children មានតម្លៃ)
+        const rawLineTotal = Math.round(Math.max(0, Number(lineTotal) || 0) * 100) / 100;
+
+        // សម្រាប់ Combo Child: តម្លៃត្រូវបានរួមបញ្ចូលក្នុង Parent line រួចហើយ -> ដាក់ 0 ដើម្បីកុំឱ្យបូកជាន់គ្នា!
+        let finalLineTotal = isComboChild ? 0 : rawLineTotal;
+        let finalPrice = isComboChild ? 0 : (qty > 0 ? Math.round((finalLineTotal / qty) * 10000) / 10000 : finalLineTotal);
 
         name = cleanProductName(name, qty);
         if (!name) name = 'Item';
@@ -789,12 +932,87 @@
 
         return {
             name,
-            price,
+            price: finalPrice,
             qty,
-            line_total: lineTotal,
+            line_total: finalLineTotal,
             image: img || null,
-            uom: uom || undefined
+            uom: uom || undefined,
+            is_combo_parent: isComboParent || undefined,
+            is_combo_child: isComboChild || undefined,
+            discount: discount > 0 ? discount : undefined,
+            _lineKey: lineKey,
+            _lineKeys: lineKeys,
+            _parentKey: parentKey,
+            _parentKeys: getOrderlineKeys(parentRef),
+            _rawTotal: rawLineTotal
         };
+    }
+
+    /**
+     * បូកផ្ទៀងផ្ទាត់ Combo Parent/Child៖
+     * - បើ Parent មានតម្លៃ > 0 រួចហើយ (ដូច Odoo 18/19 Buy1 Free1) → រក្សា Parent ហើយ Child ដាក់ 0
+     * - បើ Parent មានតម្លៃ == 0 តែ Child មានតម្លៃ (Odoo variant ផ្សេង) → យកផលបូក Child មកដាក់លើ Parent
+     * រួចសម្អាត internal fields (_lineKey, _parentKey, _rawTotal) មុនបញ្ជូនទៅ Server
+     */
+    function finalizeExtractedLines(items) {
+        if (!Array.isArray(items) || items.length === 0) return [];
+
+        const childRawSumsByParent = new Map();
+        for (const it of items) {
+            if (it.is_combo_child) {
+                const pKeys = (it._parentKeys && it._parentKeys.length > 0)
+                    ? it._parentKeys
+                    : (it._parentKey ? [it._parentKey] : []);
+                for (const pk of pKeys) {
+                    const prev = childRawSumsByParent.get(pk) || 0;
+                    childRawSumsByParent.set(pk, prev + (Number(it._rawTotal) || 0));
+                }
+            }
+        }
+
+        // Case: DOM fallback where child has no _parentKey — attach to nearest preceding parent
+        let activeDomParent = null;
+        const domChildSums = new WeakMap();
+        for (const it of items) {
+            if (!it.is_combo_child) {
+                activeDomParent = it;
+            } else if (!it._parentKey && activeDomParent && (Number(it._rawTotal) || 0) > 0) {
+                domChildSums.set(activeDomParent, (domChildSums.get(activeDomParent) || 0) + (Number(it._rawTotal) || 0));
+            }
+        }
+
+        return items.map(it => {
+            let lineTotal = Number(it.line_total) || 0;
+            let price = Number(it.price) || 0;
+            if (!it.is_combo_child && lineTotal === 0) {
+                let rolledUp = 0;
+                const lKeys = it._lineKeys || (it._lineKey ? [it._lineKey] : []);
+                for (const lk of lKeys) {
+                    if (childRawSumsByParent.has(lk)) {
+                        rolledUp = childRawSumsByParent.get(lk);
+                        break;
+                    }
+                }
+                if (!rolledUp) rolledUp = domChildSums.get(it) || 0;
+                if (rolledUp > 0) {
+                    lineTotal = Math.round(rolledUp * 100) / 100;
+                    price = it.qty > 0 ? Math.round((lineTotal / it.qty) * 10000) / 10000 : lineTotal;
+                }
+            }
+
+            const clean = {
+                name: it.name,
+                price,
+                qty: it.qty,
+                line_total: lineTotal,
+                image: it.image,
+                uom: it.uom
+            };
+            if (it.is_combo_parent) clean.is_combo_parent = true;
+            if (it.is_combo_child) clean.is_combo_child = true;
+            if (it.discount) clean.discount = it.discount;
+            return clean;
+        });
     }
 
     /**
@@ -818,13 +1036,28 @@
                         return [];
                     }
 
-                    const extracted = lines.map((l, idx) => {
+                    // Build Combo Child -> Parent lookup map across all lines in the order
+                    const comboChildMap = new Map();
+                    for (const l of lines) {
+                        const pKey = getOrderlineKey(l);
+                        if (!pKey) continue;
+                        const childRefs = getComboChildRefs(l);
+                        for (const cRef of childRefs) {
+                            const cKeys = getOrderlineKeys(cRef);
+                            for (const cKey of cKeys) {
+                                comboChildMap.set(cKey, pKey);
+                            }
+                        }
+                    }
+
+                    const rawExtracted = lines.map((l, idx) => {
                         const matchingDomEl = domLines[idx] || null;
-                        return extractLineDetails(l, matchingDomEl, pos, idx);
+                        return extractLineDetails(l, matchingDomEl, pos, idx, { comboChildMap });
                     });
+                    const extracted = finalizeExtractedLines(rawExtracted);
 
                     // ប្រសិនបើទាញបានទំនិញដែលមានឈ្មោះ និងតម្លៃត្រឹមត្រូវ ត្រឡប់វាភ្លាម
-                    const validCount = extracted.filter(i => i.name && i.name !== 'Item' && i.price > 0).length;
+                    const validCount = extracted.filter(i => i.name && i.name !== 'Item' && (i.price > 0 || i.line_total >= 0)).length;
                     if (validCount > 0 || domLines.length === 0) {
                         return extracted;
                     }
@@ -834,7 +1067,7 @@
 
         // ២. Fallback: ស្រង់ពី DOM lines ផ្ទាល់
         if (domLines.length > 0) {
-            return domLines.map((el, idx) => {
+            const rawDom = domLines.map((el, idx) => {
                 let compLine = null;
                 try {
                     const comp = el.__owl__?.component;
@@ -842,6 +1075,7 @@
                 } catch (_) { }
                 return extractLineDetails(compLine, el, pos, idx);
             });
+            return finalizeExtractedLines(rawDom);
         }
 
         return [];
@@ -1095,19 +1329,26 @@
                 cachedItems = items;
             }
 
-            const itemsSum = items.reduce((sum, i) => sum + (Number(i.line_total) || (Number(i.price) * Number(i.qty))), 0);
-            if (itemsSum > 0 && (total === 0 || Math.abs(total - itemsSum) > 0.01)) {
+            const modelTotal = getModelOrderTotal(pos);
+            const itemsSum = items
+                .filter(i => !i.is_combo_child)
+                .reduce((sum, i) => sum + (Number(i.line_total) || 0), 0);
+
+            // ប្រើតម្លៃសរុបផ្លូវការពី Odoo POS ជាអាទិភាព (កុំឱ្យ Combo/Discount បូកជាន់គ្នា)
+            if (modelTotal !== null && modelTotal >= 0) {
+                total = modelTotal;
+            } else if (itemsSum > 0 && total === 0) {
                 total = Math.round(itemsSum * 100) / 100;
             }
             if (total > 0) cachedTotal = total;
 
             // បើគ្មានទំនិញទាំងស្រុង ត្រូវ Reset ត្រឡប់ទៅ IDLE ភ្លាម
-            if (items.length === 0 || total === 0) {
+            if (items.length === 0) {
                 cachedItems = [];
                 cachedTotal = 0;
                 if (lastKey !== 'RESET_IDLE') {
                     lastKey = 'RESET_IDLE';
-                    console.log('🔄 [POS Sync] No items or total 0 → calling RESET');
+                    console.log('🔄 [POS Sync] No items → calling RESET');
                     updateStatusBadge(`POS: ${STORE_ID} (Idle)`, '#94a3b8');
                     GM_xmlhttpRequest({ method: 'POST', url: RESET_API, headers: buildAuthHeaders() });
                 }
@@ -1131,11 +1372,12 @@
             const orderRef = currentRef || cachedRef;
             const itemsKey = items.map(i => {
                 const imgSig = i.image ? `${i.image.length}:${i.image.slice(-12)}` : '0';
-                return `${i.name}_${i.qty}_${i.price}_${imgSig}`;
+                const roleSig = i.is_combo_child ? 'c' : (i.is_combo_parent ? 'p' : 'n');
+                return `${i.name}_${i.qty}_${i.price}_${i.line_total}_${roleSig}_${imgSig}`;
             }).join('|');
             const key = `${STORE_ID}|${total}|${qrAmount}|${showQR}|${itemsKey}|${orderRef}|${currency}`;
 
-            if (total > 0 && key !== lastKey) {
+            if (items.length > 0 && key !== lastKey) {
                 lastKey = key;
 
                 const payload = {

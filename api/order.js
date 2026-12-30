@@ -100,11 +100,22 @@ async function fetchABAPaywayQR({ storeId, reference, amount, currency, items })
     : `POS-${Date.now().toString().slice(-8)}${Math.floor(10 + Math.random() * 90)}`.slice(0, 20);
 
   // Format items array for ABA PayWay spec ({name, quantity, price})
-  const paywayItems = (items || []).map(i => ({
-    name: String(i.name || 'Item').replace(/^\d+\s*[\r\n]+/, '').trim(),
-    quantity: Number(i.qty || i.quantity || 1),
-    price: Number(i.price || 0)
-  }));
+  // Exclude combo child lines whose prices are already included in their parent combo line.
+  const paywayItems = (items || [])
+    .filter(i => !i?.is_combo_child)
+    .map(i => {
+      const quantity = Number(i.qty || i.quantity || 1);
+      const lineTotal = (i.line_total !== undefined && i.line_total !== null) ? Number(i.line_total) : null;
+      const unitPrice = (lineTotal !== null && Number.isFinite(lineTotal) && quantity > 0)
+        ? (lineTotal / quantity)
+        : Number(i.price || 0);
+      return {
+        name: String(i.name || 'Item').replace(/^\d+\s*[\r\n]+/, '').trim(),
+        quantity,
+        price: Math.round(unitPrice * 100) / 100
+      };
+    })
+    .filter(i => i.price > 0);
   const itemsSum = paywayItems.reduce((sum, it) => sum + (it.price * it.quantity), 0);
   let finalItems = paywayItems;
   // If items total differs from transaction amount (e.g. split payment: Cash + ABA or ACLEDA + ABA),
